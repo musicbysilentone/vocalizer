@@ -1,0 +1,37 @@
+name: Build VOCALIZER VST3 (macOS + Windows)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macOS
+          - os: windows-latest
+            name: Windows
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target VOCALIZER_VST3 --parallel 4
+
+      - name: Sign (ad-hoc, macOS)
+        if: runner.os == 'macOS'
+        run: codesign --force --deep --sign - build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOCALIZER-VST3-${{ matrix.name }}
+          path: build/VOCALIZER_artefacts/Release/VST3/

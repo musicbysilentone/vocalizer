@@ -1,0 +1,258 @@
+#include "Params.h"
+
+namespace nv
+{
+using U = Unit;
+
+const std::vector<ParamDef>& paramDefs()
+{
+    static const std::vector<ParamDef> defs = {
+        // id              EN               CZ                    min     max     def     centre  unit        module  simple tile
+        { "in_gain",      "Gain",          "Gain",               -24.f,  24.f,   0.f,    0.f,    U::dB,      Input,  true,  true  },
+        { "in_gate",      "Gate",          "Gate",               -90.f, -20.f,  -80.f,  -55.f,   U::dB,      Input,  true,  true  },
+        { "in_gate_rel",  "Gate release",  "Gate release",        10.f,  500.f,  80.f,   100.f,  U::ms,      Input,  false, false },
+
+        { "eq_lowcut",    "Low cut",       "Low cut",             20.f,  300.f,  80.f,   100.f,  U::Hz,      EQ,     true,  false },
+        { "eq_pres",      "Presence",      "Presence",            -6.f,   9.f,   0.f,    0.f,    U::dB,      EQ,     true,  true  },
+        { "eq_air",       "Air",           "Air",              -3.f,   9.f,   0.f,    0.f,    U::dB,      EQ,     true,  false },
+        { "eq_mud",       "Mud",           "Mud",          -12.f,   6.f,   0.f,    0.f,    U::dB,      EQ,     false, false },
+        { "eq_mud_freq",  "Mud freq",      "Mud freq",   150.f,  800.f,  320.f,  350.f,  U::Hz,      EQ,     false, false },
+        { "eq_pres_freq", "Presence freq", "Presence freq",   1500.f, 6000.f, 3200.f, 3000.f,  U::Hz,      EQ,     false, false },
+
+        { "ds_amount",    "Amount",        "Amount",                 0.f,   1.f,   0.4f,   0.f,    U::Percent, DeEss,  true,  true  },
+        { "ds_freq",      "Frequency",     "Frequency",         3000.f, 12000.f, 6500.f, 6500.f, U::Hz,      DeEss,  true,  false },
+
+        { "cp_amount",    "Amount",        "Amount",                 0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  true  },
+        { "cp_speed",     "Speed",         "Speed",             0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  false },
+        { "cp_makeup",    "Makeup",        "Makeup",           -6.f,  12.f,   0.f,    0.f,    U::dB,      Comp,   false, false },
+
+        { "st_drive",     "Warmth",        "Warmth",                0.f,   1.f,   0.2f,   0.f,    U::Percent, Sat,    true,  true  },
+        { "st_mix",       "Mix",           "Mix",                  0.f,   1.f,   0.5f,   0.f,    U::Percent, Sat,    true,  false },
+        { "st_tone",      "Tone",          "Tone",               -1.f,   1.f,   0.f,    0.f,    U::Plain,   Sat,    false, false },
+
+        { "dl_mix",       "Mix",           "Mix",                  0.f,   0.6f,  0.1f,   0.f,    U::Percent, Delay,  true,  true  },
+        { "dl_time",      "Time",          "Time",                  0.f,   5.f,   1.f,    0.f,    U::Note,    Delay,  true,  false },
+        { "dl_fb",        "Feedback",      "Feedback",            0.f,   0.9f,  0.25f,  0.f,    U::Percent, Delay,  false, false },
+        { "dl_duck",      "Ducking",       "Ducking",              0.f,  18.f,   6.f,    0.f,    U::dB,      Delay,  false, false },
+        { "dl_tone",      "Tone",          "Tone",             1000.f, 12000.f, 4000.f, 4000.f, U::Hz,      Delay,  false, false },
+
+        { "rv_mix",       "Mix",           "Mix",                  0.f,   0.6f,  0.12f,  0.f,    U::Percent, Reverb, true,  true  },
+        { "rv_size",      "Size",          "Size",             0.f,   1.f,   0.5f,   0.f,    U::Percent, Reverb, true,  false },
+        { "rv_predelay",  "Pre-delay",     "Pre-delay",         0.f, 100.f,  25.f,    0.f,    U::ms,      Reverb, false, false },
+        { "rv_damp",      "Damping",       "Damping",              0.f,   1.f,   0.5f,   0.f,    U::Percent, Reverb, false, false },
+
+        { "sw_width",     "Width",         "Width",                0.f,   2.f,   1.1f,   0.f,    U::Percent, Stereo, true,  true  },
+        { "sw_double",    "Doubler",       "Doubler",             0.f,   1.f,   0.12f,  0.f,    U::Percent, Stereo, true,  false },
+        { "sw_mono",      "Mono below",    "Mono below",            20.f,  300.f, 120.f,  100.f,   U::Hz,      Stereo, false, false },
+    };
+    return defs;
+}
+
+std::vector<const ParamDef*> paramsOf (int module)
+{
+    std::vector<const ParamDef*> out;
+    for (auto& d : paramDefs())
+        if (d.module == module)
+            out.push_back (&d);
+    return out;
+}
+
+const ParamDef* findDef (const juce::String& pid)
+{
+    for (auto& d : paramDefs())
+        if (pid == d.id)
+            return &d;
+    return nullptr;
+}
+
+juce::String onParamId (int module)
+{
+    static const char* ids[] = { "in_on", "eq_on", "ds_on", "cp_on", "st_on", "dl_on", "rv_on", "sw_on" };
+    return ids[module];
+}
+
+static juce::String signedNum (float v, int decimals)
+{
+    auto s = juce::String (std::abs (v), decimals);
+    if (v > 0.0001f)  return "+" + s;
+    if (v < -0.0001f) return juce::String::fromUTF8 ("\xe2\x88\x92") + s; // proper minus sign
+    return s;
+}
+
+juce::String formatValue (const ParamDef& d, float v)
+{
+    switch (d.unit)
+    {
+        case U::dB:
+            if (juce::String (d.id) == "in_gate" && v <= -89.5f) return "Off";
+            return signedNum (v, 1) + " dB";
+        case U::Hz:
+            return v >= 1000.f ? juce::String (v / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+        case U::ms:      return juce::String (juce::roundToInt (v)) + " ms";
+        case U::Percent: return juce::String (juce::roundToInt (v * 100.f)) + " %";
+        case U::Ratio:   return juce::String (v, 1) + ":1";
+        case U::Note:    return delayNames[juce::jlimit (0, 5, juce::roundToInt (v))];
+        case U::Plain:   return signedNum (v * 10.f, 1);
+    }
+    return juce::String (v);
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    for (int m = 0; m < NumModules; ++m)
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { onParamId (m), 1 },
+                                                         String (moduleText (m, Lang::EN).name) + " On", true));
+
+    for (auto& d : paramDefs())
+    {
+        NormalisableRange<float> range (d.min, d.max);
+        if (d.unit == Unit::Note)
+            range.interval = 1.0f;
+        if (d.centre > d.min && d.centre < d.max && d.unit != Unit::dB)
+            range.setSkewForCentre (d.centre);
+
+        const ParamDef* dp = &d;
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { d.id, 1 },
+            String (moduleText (d.module, Lang::EN).name) + " " + d.en,
+            range, d.def,
+            AudioParameterFloatAttributes().withStringFromValueFunction ([dp] (float v, int) { return formatValue (*dp, v); })));
+    }
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id::autoAmount, 1 }, "Auto Amount",
+                                                       NormalisableRange<float> (0.f, 1.f), 0.8f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id::character, 1 }, "Character",
+                                                        StringArray { "Natural", "Warm", "Bright", "Airy" }, 0));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id::outGain, 1 }, "Output",
+                                                       NormalisableRange<float> (-12.f, 12.f), 0.f));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { id::bypass, 1 }, "Bypass", false));
+    return layout;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Texts
+// ------------------------------------------------------------------------------------------------
+const ModuleText& moduleText (int module, Lang lang)
+{
+    static const ModuleText en[] = {
+        { "Input", "Right level in, noise out.",
+          "Two jobs before anything else. Gain staging brings the vocal to a healthy level, so every effect after it behaves the same on quiet and loud recordings. The gate silences hiss, hum and room noise in the pauses between phrases.",
+          "Gain is set by the analysis, so leave it unless the vocal feels too hot or too weak. Hear noise between phrases? Raise Gate. Words getting cut off? Lower it." },
+        { "EQ", "Shapes the tone of the voice.",
+          "Removes rumble and muddiness and adds clarity and air, matched to your voice.",
+          "Boomy? Raise Low cut. Hard to understand? More Presence. Dull? More Air." },
+        { "De-esser", "Softens harsh S sounds.",
+          "Turns down only the sharp S, T and SH sounds and leaves the rest of the voice untouched.",
+          "Raise it if S sounds hurt your ears. Too much and the singer starts to lisp." },
+        { "Compressor", "Keeps loud and quiet even.",
+          "Evens out loud and quiet parts so every word is heard and the vocal stays upfront.",
+          "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter." },
+        { "Saturation", "Adds warmth and grit.",
+          "Adds gentle harmonics like analog gear, so the voice feels warmer and denser.",
+          "A little goes a long way. Turn it up for a gritty or vintage sound." },
+        { "Delay", "Echoes after the words.",
+          "Repeats the voice in time with the song. It steps back while you sing, so words stay clear.",
+          "Raise Mix for a bigger, dreamier vocal. Keep it low for rap and fast parts." },
+        { "Reverb", "Puts the voice in a room.",
+          "Places the voice in a space, from a small room to a big hall.",
+          "Want it dry and upfront? Lower Mix. Ballads like more Mix and a larger Size." },
+        { "Stereo", "Makes the vocal wider.",
+          "Spreads the vocal wider while keeping the low end in mono, so it stays solid on any speaker.",
+          "Lead vocals sound best centered with a little width. Backing vocals can go wide." },
+    };
+    static const ModuleText cz[] = {
+        { "Input", "Správná úroveň, žádný šum.",
+          "Dvě věci hned na začátku. Gain staging nastaví vokál na zdravou úroveň, takže se všechny další efekty chovají stejně u tiché i hlasité nahrávky. Gate ztiší šum, hučení a zvuk místnosti v pauzách mezi frázemi.",
+          "Gain nastaví analýza, takže ho měňte jen když je vokál moc hlasitý nebo slabý. Slyšíte šum mezi frázemi? Zvyšte Gate. Usekává konce slov? Snižte ho." },
+        { "EQ", "Tvaruje barvu hlasu.",
+          "Odstraní dunění a zahuhlání a přidá srozumitelnost a vzduch, nastavené přesně na váš hlas.",
+          "Duní to? Zvyšte Low cut. Je špatně rozumět? Víc Presence. Zní to tupě? Víc Air." },
+        { "De-esser", "Zjemní ostré sykavky.",
+          "Ztlumí jen ostré S, C, Š a T a zbytek hlasu nechá být.",
+          "Řežou vás sykavky do uší? Přidejte Amount. Když je toho moc, zpěvák začne šišlat." },
+        { "Compressor", "Vyrovná tiché a hlasité.",
+          "Srovná hlasité a tiché pasáže, aby bylo slyšet každé slovo a vokál zůstal vepředu.",
+          "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží." },
+        { "Saturation", "Přidá teplo a šťávu.",
+          "Přidá jemné harmonické jako analogová technika, takže hlas zní tepleji a hutněji.",
+          "Stačí málo. Víc Warmth pro špinavý nebo vintage zvuk." },
+        { "Delay", "Ozvěny za slovy.",
+          "Opakuje hlas v tempu písně. Když zpíváte, ustoupí, takže slova zůstanou čitelná.",
+          "Víc Mix = větší, snovější vokál. U rapu a rychlých partů ho nechte nízko." },
+        { "Reverb", "Dá hlasu prostor.",
+          "Umístí hlas do prostoru, od malé místnosti po velký sál.",
+          "Chcete suchý vokál vepředu? Uberte Mix. Balady snesou víc Mix a větší Size." },
+        { "Stereo", "Rozšíří vokál.",
+          "Roztáhne vokál do šířky a basy nechá v mono, aby zněl pevně na každém reproduktoru.",
+          "Hlavní vokál zní nejlépe uprostřed s trochou šířky. Doprovodné vokály můžou jít do široka." },
+    };
+    return lang == Lang::CZ ? cz[module] : en[module];
+}
+
+juce::String tr (const char* key, Lang lang)
+{
+    struct Entry { const char* key; const char* en; const char* cz; };
+    static const Entry table[] = {
+        { "simple", "Simple", "Jednoduchý" },
+        { "advanced", "Advanced", "Pokročilý" },
+        { "help", "Help", "Nápověda" },
+        { "bypass", "Bypass", "Bypass" },
+        { "reanalyze", "Re-analyze (30 s)", "Znovu analyzovat (30 s)" },
+        { "resetAuto", "Reset to auto", "Vrátit na auto" },
+        { "autoMix", "AUTO MIX", "AUTO MIX" },
+        { "autoAmount", "Auto amount", "Auto amount" },
+        { "autoAmountDesc", "How strongly the whole chain follows the analysis.", "Jak moc se celý řetězec řídí analýzou." },
+        { "character", "Character", "Character" },
+        { "char0", "Natural", "Natural" },
+        { "char1", "Warm", "Warm" },
+        { "char2", "Bright", "Bright" },
+        { "char3", "Airy", "Airy" },
+        { "output", "Output", "Výstup" },
+        { "whatItDoes", "What it does", "Co dělá" },
+        { "whenToTouch", "When to touch it", "Kdy na to sáhnout" },
+        { "clickModule", "Click any module above to read about it.", "Klikněte na modul nahoře a přečtěte si o něm." },
+        { "step1", "STEP 1 OF 3 \xc2\xb7 LISTEN", "KROK 1 ZE 3 \xc2\xb7 POSLECH" },
+        { "step2", "STEP 2 OF 3 \xc2\xb7 ANALYZE", "KROK 2 ZE 3 \xc2\xb7 ANALÝZA" },
+        { "analyzeTitle", "Play 30 seconds of solo vocals", "Pusťte 30 sekund samotného vokálu" },
+        { "analyzeBody", "Solo the vocal track and hit play in your DAW. VOCALIZER listens, measures the voice and builds the whole chain for you.",
+                         "Dejte vokální stopu na solo a spusťte přehrávání v DAW. VOCALIZER poslouchá, změří hlas a sám nastaví celý řetězec." },
+        { "listening", "Listening\xe2\x80\xa6", "Poslouchám\xe2\x80\xa6" },
+        { "waiting", "Waiting for audio \xe2\x80\x94 press play in your DAW", "Čekám na zvuk \xe2\x80\x94 spusťte přehrávání v DAW" },
+        { "analyzing", "Analyzing\xe2\x80\xa6", "Analyzuji\xe2\x80\xa6" },
+        { "stopAnalyze", "Stop & analyze now", "Stop a analyzovat" },
+        { "restart", "Restart", "Znovu" },
+        { "skip", "Skip \xe2\x80\x94 use defaults", "Přeskočit \xe2\x80\x94 výchozí nastavení" },
+        { "back", "Back to the chain", "Zpět na řetězec" },
+        { "tip", "Tip: pick a part with both quiet and loud singing, e.g. the end of a verse into the chorus.",
+                 "Tip: vyberte část s tichým i hlasitým zpěvem, třeba konec sloky a začátek refrénu." },
+        { "detected", "DETECTED", "ZJIŠTĚNO" },
+        { "howItWorks", "HOW IT WORKS", "JAK TO FUNGUJE" },
+        { "how1", "Listen to 30 s of solo vocals", "Poslech 30 s samotného vokálu" },
+        { "how2", "Analyze the voice & set the chain", "Analýza hlasu a nastavení řetězce" },
+        { "how3", "Fine-tune anything you like", "Doladění čehokoli podle chuti" },
+        { "level", "Vocal level", "Úroveň vokálu" },
+        { "noise", "Noise floor", "Noise floor" },
+        { "dynRange", "Dynamic range", "Dynamic range" },
+        { "mud", "Mud zone", "Zahuhlané pásmo" },
+        { "sibilance", "Sibilance peak", "Sykavky" },
+        { "lowEnd", "Lowest useful freq", "Nejnižší užitečná frekv." },
+        { "mainControl", "Main control \xe2\x80\x94 drag to taste", "Hlavní ovladač \xe2\x80\x94 nastavte podle ucha" },
+        { "edited", "EDITED", "UPRAVENO" },
+        { "auto", "AUTO", "AUTO" },
+        { "notAnalyzed", "Not analyzed yet", "Zatím neanalyzováno" },
+        { "before", "Gain applied", "Přidaný gain" },
+        { "gateState", "Gate", "Gate" },
+        { "open", "open", "otevřený" },
+        { "closed", "closed", "zavřený" },
+        { "inLevel", "Input level", "Vstupní úroveň" },
+        { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
+    };
+    for (auto& e : table)
+        if (std::strcmp (e.key, key) == 0)
+            return juce::String::fromUTF8 (lang == Lang::CZ ? e.cz : e.en);
+    return key;
+}
+} // namespace nv

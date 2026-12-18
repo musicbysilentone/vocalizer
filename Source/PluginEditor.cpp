@@ -1,0 +1,1013 @@
+#include "PluginEditor.h"
+#include <complex>
+
+using namespace juce;
+using namespace nv;
+using namespace nv::ui;
+using SliderAtt = AudioProcessorValueTreeState::SliderAttachment;
+using ButtonAtt = AudioProcessorValueTreeState::ButtonAttachment;
+
+namespace nv::ui
+{
+// ------------------------------------------------------------------------------------------------
+// helpers
+// ------------------------------------------------------------------------------------------------
+static String u8 (const char* s) { return String::fromUTF8 (s); }
+
+static void drawPanel (Graphics& g, Rectangle<float> r, Colour border = col::border, Colour fill = col::panel)
+{
+    g.setColour (fill);
+    g.fillRoundedRectangle (r, 12.0f);
+    g.setColour (border);
+    g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+}
+
+static float drawParagraph (Graphics& g, const String& text, Rectangle<float> area, const Font& font, Colour c,
+                            Justification just = Justification::topLeft)
+{
+    AttributedString as;
+    as.setText (text);
+    as.setFont (font);
+    as.setColour (c);
+    as.setJustification (just);
+    as.setWordWrap (AttributedString::byWord);
+    as.setLineSpacing (3.0f);
+    TextLayout tl;
+    tl.createLayout (as, area.getWidth());
+    tl.draw (g, area.withHeight (tl.getHeight()));
+    return tl.getHeight();
+}
+
+static void setupRotary (Slider& s, const ParamDef* d)
+{
+    s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
+    s.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+    s.setRotaryParameters (MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
+    if (d != nullptr) s.setDoubleClickReturnValue (true, d->def);
+    s.setMouseDragSensitivity (220);
+}
+
+static String paramText (VocalizerProcessor& p, const char* pid)
+{
+    if (auto* prm = p.apvts.getParameter (pid))
+        return prm->getCurrentValueAsText();
+    return {};
+}
+
+// Level text in the unit the user picked (dBFS peak/RMS or LUFS)
+static String levelText (float dbfs, float lufs, bool useLufs, int decimals = 1)
+{
+    const float v = useLufs ? lufs : dbfs;
+    if (v <= -99.0f) return String ("-inf ") + (useLufs ? "LUFS" : "dBFS");
+    return String (v, decimals) + (useLufs ? " LUFS" : " dBFS");
+}
+
+static String paramLabel (const ParamDef& d, Lang l) { return u8 (l == Lang::CZ ? d.cz : d.en); }
+
+static void drawLogo (Graphics& g, Rectangle<float> r)
+{
+    g.setColour (Colour (0xff1a1426));
+    g.fillRoundedRectangle (r, 7.0f);
+    g.setColour (col::accent);
+    g.drawRoundedRectangle (r.reduced (0.75f), 7.0f, 1.5f);
+    Path p;
+    const float x = r.getX(), y = r.getY(), s = r.getWidth() / 26.0f;
+    p.startNewSubPath (x + 6 * s, y + 13 * s);
+    p.lineTo (x + 8 * s, y + 13 * s); p.lineTo (x + 10 * s, y + 8 * s); p.lineTo (x + 13 * s, y + 18 * s);
+    p.lineTo (x + 16 * s, y + 10 * s); p.lineTo (x + 18 * s, y + 13 * s); p.lineTo (x + 20 * s, y + 13 * s);
+    g.strokePath (p, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Power (bypass) button
+// ------------------------------------------------------------------------------------------------
+class PowerButton : public Button
+{
+public:
+    PowerButton() : Button ("Bypass") { setClickingTogglesState (true); }
+    void paintButton (Graphics& g, bool over, bool) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const bool bypassed = getToggleState();
+        g.setColour (over ? col::panelHi : col::panel);
+        g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (bypassed ? col::amber : col::border);
+        g.drawRoundedRectangle (r, 8.0f, 1.0f);
+        auto c = r.getCentre();
+        Path p;
+        p.addCentredArc (c.x, c.y, 7, 7, 0, 0.75f, MathConstants<float>::twoPi - 0.75f, true);
+        p.startNewSubPath (c.x, c.y - 9); p.lineTo (c.x, c.y - 2);
+        g.setColour (bypassed ? col::amber : col::muted);
+        g.strokePath (p, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+};
+
+// ------------------------------------------------------------------------------------------------
+// Module tile: name, 1-2 main knobs, power switch
+// ------------------------------------------------------------------------------------------------
+class ModuleTile : public Component
+{
+public:
+    ModuleTile (VocalizerProcessor& proc, int m, std::function<void (int)> onSelect)
+        : p (proc), module (m), select (std::move (onSelect))
+    {
+        addAndMakeVisible (power);
+        powerAtt = std::make_unique<ButtonAtt> (p.apvts, onParamId (m), power);
+        for (auto* d : paramsOf (m))
+            if (d->tile)
+            {
+                auto s = std::make_unique<Slider>();
+                setupRotary (*s, d);
+                s->onDragStart = [this] { select (module); };
+                addAndMakeVisible (*s);
+                atts.push_back (std::make_unique<SliderAtt> (p.apvts, d->id, *s));
+                defs.push_back (d);
+                knobs.push_back (std::move (s));
+            }
+    }
+
+    void setSelected (bool s) { if (selected != s) { selected = s; repaint(); } }
+    void setHelp (bool h) { if (help != h) { help = h; repaint(); } }
+    void setLang (Lang l) { lang = l; updateTooltips(); repaint(); }
+
+    void mouseDown (const MouseEvent&) override { select (module); }
+
+    void paint (Graphics& g) override
+    {
+        const bool on = power.getToggleState();
+        auto r = getLocalBounds().toFloat();
+        drawPanel (g, r, selected ? col::accent : col::border, selected ? col::panelHi : col::panel);
+        if (! on)
+        {
+            g.setColour (col::bg.withAlpha (0.45f));
+            g.fillRoundedRectangle (r, 12.0f);
+        }
+
+        const auto& txt = moduleText (module, lang);
+        g.setFont (sans (13.0f, true));
+        g.setColour (col::text);
+        auto nameR = Rectangle<float> (6, 10, r.getWidth() - 12, 18);
+        const String name = u8 (txt.name);
+        g.drawText (name, nameR, Justification::centred);
+        if (p.isModuleEdited (module))
+        {
+            const float tw = GlyphArrangement::getStringWidth (sans (13.0f, true), name);
+            g.setColour (col::amber);
+            g.fillEllipse (nameR.getCentreX() + tw * 0.5f + 4, nameR.getCentreY() - 3, 6, 6);
+        }
+
+        for (size_t i = 0; i < knobs.size(); ++i)
+        {
+            auto kb = knobs[i]->getBounds().toFloat();
+            auto colR = Rectangle<float> (kb.getCentreX() - 40, kb.getBottom() + 3, 80, 13);
+            g.setFont (sans (10.5f));
+            g.setColour (col::muted);
+            g.drawText (paramLabel (*defs[i], lang), colR, Justification::centred);
+            g.setFont (mono (10.5f));
+            g.setColour (col::text);
+            g.drawText (paramText (p, defs[i]->id), colR.translated (0, 13), Justification::centred);
+        }
+
+        if (help)
+        {
+            auto hr = Rectangle<float> (8, textBottom + 6, r.getWidth() - 16, 40);
+            drawParagraph (g, u8 (txt.shortText), hr, sans (11.0f), col::accentLt, Justification::centredTop);
+        }
+    }
+
+    void resized() override
+    {
+        const int w = getWidth();
+        if (knobs.size() == 1)
+            knobs[0]->setBounds (w / 2 - 28, 34, 56, 56);
+        else
+            for (size_t i = 0; i < knobs.size(); ++i)
+                knobs[i]->setBounds ((int) (w * (i == 0 ? 0.27f : 0.73f)) - 21, 40, 42, 42);
+        textBottom = (float) (knobs.empty() ? 60 : knobs[0]->getBottom() + 29);
+        power.setBounds (w / 2 - 20, getHeight() - 30, 40, 22);
+    }
+
+private:
+    void updateTooltips()
+    {
+        for (size_t i = 0; i < knobs.size(); ++i)
+            knobs[i]->setTooltip (paramLabel (*defs[i], lang));
+        power.setTooltip (u8 (moduleText (module, lang).name) + " on/off");
+    }
+
+    VocalizerProcessor& p;
+    int module;
+    std::function<void (int)> select;
+    bool selected = false, help = false;
+    Lang lang = Lang::EN;
+    float textBottom = 120;
+    ToggleButton power;
+    std::unique_ptr<ButtonAtt> powerAtt;
+    std::vector<std::unique_ptr<Slider>> knobs;
+    std::vector<std::unique_ptr<SliderAtt>> atts;
+    std::vector<const ParamDef*> defs;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Detail panel: picture of what the module does + its controls (Simple: up to 3 sliders, Advanced: all)
+// ------------------------------------------------------------------------------------------------
+class DetailPanel : public Component
+{
+public:
+    explicit DetailPanel (VocalizerProcessor& proc) : p (proc)
+    {
+        resetBtn.getProperties().set ("style", "ghost");
+        resetBtn.getProperties().set ("fontSize", 12.0);
+        resetBtn.setColour (TextButton::textColourOffId, col::accentLt);
+        resetBtn.onClick = [this] { if (module >= 0) p.resetModuleToAuto (module); };
+        addAndMakeVisible (resetBtn);
+    }
+
+    void rebuild (int m, bool advanced, Lang l)
+    {
+        module = m; adv = advanced; lang = l;
+        atts.clear(); sliders.clear(); shown.clear();
+        bigAtt.reset(); bigKnob.reset();
+        resetBtn.setButtonText (tr ("resetAuto", lang));
+
+        for (auto* d : paramsOf (m))
+            if (adv || d->simple)
+                shown.push_back (d);
+
+        for (auto* d : shown)
+        {
+            auto s = std::make_unique<Slider>();
+            if (adv) setupRotary (*s, d);
+            else
+            {
+                s->setSliderStyle (Slider::LinearHorizontal);
+                s->setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+                s->setDoubleClickReturnValue (true, d->def);
+            }
+            addAndMakeVisible (*s);
+            atts.push_back (std::make_unique<SliderAtt> (p.apvts, d->id, *s));
+            sliders.push_back (std::move (s));
+        }
+
+        if (m != EQ && m != Input)
+        {
+            for (auto* d : paramsOf (m))
+                if (d->tile)
+                {
+                    bigDef = d;
+                    bigKnob = std::make_unique<Slider>();
+                    setupRotary (*bigKnob, d);
+                    addAndMakeVisible (*bigKnob);
+                    bigAtt = std::make_unique<SliderAtt> (p.apvts, d->id, *bigKnob);
+                    break;
+                }
+        }
+        resized();
+        repaint();
+    }
+
+    void paint (Graphics& g) override
+    {
+        drawPanel (g, getLocalBounds().toFloat());
+        if (module < 0) return;
+        const auto& txt = moduleText (module, lang);
+
+        g.setFont (sans (20.0f, true));
+        g.setColour (col::text);
+        const String title = u8 (txt.name);
+        g.drawText (title, 18, 18, 300, 30, Justification::centredLeft);
+        const float tw = GlyphArrangement::getStringWidth (sans (20.0f, true), title);
+        g.setFont (sans (13.0f));
+        g.setColour (col::muted);
+        g.drawText (u8 (txt.shortText), (int) (18 + tw + 12), 18, 420, 30, Justification::centredLeft);
+
+        g.setColour (col::bg);
+        g.fillRoundedRectangle (visual, 8.0f);
+        if (module == EQ) drawEq (g);
+        else if (module == Input) drawInput (g);
+        else drawPlain (g);
+
+        // labels + values of the controls
+        for (size_t i = 0; i < sliders.size(); ++i)
+        {
+            auto sb = sliders[i]->getBounds().toFloat();
+            if (adv)
+            {
+                auto lr = Rectangle<float> (sb.getCentreX() - 55, sb.getBottom() + 4, 110, 14);
+                g.setFont (sans (11.0f)); g.setColour (col::muted);
+                g.drawText (paramLabel (*shown[i], lang), lr, Justification::centred);
+                g.setFont (mono (12.0f)); g.setColour (col::text);
+                g.drawText (paramText (p, shown[i]->id), lr.translated (0, 15), Justification::centred);
+            }
+            else
+            {
+                g.setFont (sans (13.0f)); g.setColour (col::text);
+                g.drawText (paramLabel (*shown[i], lang), Rectangle<float> (18, sb.getY(), 140, sb.getHeight()), Justification::centredLeft);
+                g.setFont (mono (13.0f));
+                g.drawText (paramText (p, shown[i]->id), Rectangle<float> (sb.getRight() + 10, sb.getY(), 100, sb.getHeight()), Justification::centredRight);
+            }
+        }
+    }
+
+    void resized() override
+    {
+        const int w = getWidth();
+        resetBtn.setBounds (w - 18 - 130, 18, 130, 30);
+        visual = Rectangle<float> (18, 62, (float) w - 36, 200);
+
+        if (bigKnob)
+            bigKnob->setBounds ((int) visual.getCentreX() - 170, (int) visual.getCentreY() - 65, 130, 130);
+
+        const int top = 280;
+        if (adv)
+        {
+            const int count = (int) sliders.size();
+            const int colW = std::min (120, (w - 36) / std::max (1, count));
+            const int startX = (w - colW * count) / 2;
+            for (int i = 0; i < count; ++i)
+                sliders[(size_t) i]->setBounds (startX + i * colW + colW / 2 - 27, top, 54, 54);
+        }
+        else
+            for (size_t i = 0; i < sliders.size(); ++i)
+                sliders[i]->setBounds (170, top + (int) i * 44, w - 170 - 130, 34);
+    }
+
+private:
+    // --- EQ: draw the actual response of the current settings ---
+    void drawEq (Graphics& g)
+    {
+        const double sr = 48000.0;
+        auto get = [this] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+        const bool on = get ("eq_on") > 0.5f;
+        dsp::Biquad h1, h2, mud, pres, air;
+        h1.highpass (sr, get ("eq_lowcut"), 0.54); h2.highpass (sr, get ("eq_lowcut"), 1.31);
+        mud.peak (sr, get ("eq_mud_freq"), 1.0, get ("eq_mud"));
+        pres.peak (sr, get ("eq_pres_freq"), 0.9, get ("eq_pres"));
+        air.highShelf (sr, 10000.0, get ("eq_air"));
+
+        auto mag = [&] (double f)
+        {
+            const double w = MathConstants<double>::twoPi * f / sr;
+            const std::complex<double> z1 = std::polar (1.0, -w), z2 = z1 * z1;
+            double m = 1.0;
+            for (auto* b : { &h1, &h2, &mud, &pres, &air })
+                m *= std::abs ((double) b->b0 + (double) b->b1 * z1 + (double) b->b2 * z2)
+                   / std::abs (1.0 + (double) b->a1 * z1 + (double) b->a2 * z2);
+            return 20.0 * std::log10 (std::max (m, 1e-6));
+        };
+
+        const auto v = visual.reduced (0, 6);
+        auto xOf = [&] (double f) { return v.getX() + (float) (std::log10 (f / 20.0) / 3.0) * v.getWidth(); };
+        auto yOf = [&] (double db) { return v.getCentreY() - (float) (db / 15.0) * v.getHeight() * 0.5f; };
+
+        g.setColour (col::borderDim);
+        for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
+            g.drawVerticalLine ((int) xOf (f), v.getY(), v.getBottom());
+        g.setColour (col::border);
+        g.drawHorizontalLine ((int) yOf (0), v.getX(), v.getRight());
+
+        Path curve, fill;
+        bool first = true;
+        for (float x = v.getX(); x <= v.getRight(); x += 2.0f)
+        {
+            const double f = 20.0 * std::pow (10.0, 3.0 * (x - v.getX()) / v.getWidth());
+            const float y = jlimit (v.getY(), v.getBottom(), yOf (on ? mag (f) : 0.0));
+            if (first) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, yOf (0)); first = false; }
+            else curve.lineTo (x, y);
+            fill.lineTo (x, y);
+        }
+        fill.lineTo (v.getRight(), yOf (0));
+        fill.closeSubPath();
+        g.setColour (col::accent.withAlpha (0.2f));
+        g.fillPath (fill);
+        g.setColour (on ? col::accent : col::muted);
+        g.strokePath (curve, PathStrokeType (2.5f));
+
+        const double nodes[] = { get ("eq_lowcut"), get ("eq_mud_freq"), get ("eq_pres_freq"), 10000.0 };
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = xOf (nodes[i]), y = jlimit (v.getY() + 9, v.getBottom() - 9, yOf (on ? mag (nodes[i]) : 0.0));
+            g.setColour (col::bg); g.fillEllipse (x - 9, y - 9, 18, 18);
+            g.setColour (col::accent); g.drawEllipse (x - 9, y - 9, 18, 18, 2.0f);
+            g.setColour (col::text); g.setFont (mono (10.0f));
+            g.drawText (String (i + 1), Rectangle<float> (x - 9, y - 9, 18, 18), Justification::centred);
+        }
+        g.setColour (col::muted); g.setFont (mono (10.0f));
+        const double labelHz[] = { 100.0, 1000.0, 10000.0 };
+        const char* labelTxt[] = { "100", "1k", "10k" };
+        for (int i = 0; i < 3; ++i)
+            g.drawText (labelTxt[i], Rectangle<float> (xOf (labelHz[i]) - 20, v.getBottom() - 14, 40, 12), Justification::centred);
+    }
+
+    // --- Input: level in, gain applied, gate state ---
+    void drawInput (Graphics& g)
+    {
+        inSmooth = std::max (p.inPeak.load(), inSmooth * 0.9f);
+        gateSmooth += 0.25f * (p.chain.gateOpen.load() - gateSmooth);
+        const float inDb = dsp::gainToDb (inSmooth);
+        const bool lufs = p.unitsLufs();
+        const float inLufs = p.inLoud.momentary.load();
+        const float shownLevel = lufs ? inLufs : inDb;
+        struct Row { String label; float frac; String value; Colour c; };
+        const Row rows[] = {
+            { tr ("inLevel", lang), jlimit (0.0f, 1.0f, (shownLevel + 60.0f) / 60.0f), levelText (inDb, inLufs, lufs), Colour (0xff3a3050) },
+            { tr ("before", lang), jlimit (0.0f, 1.0f, (p.apvts.getRawParameterValue ("in_gain")->load() + 24.0f) / 48.0f), paramText (p, "in_gain"), col::accent },
+            { tr ("gateState", lang), gateSmooth, gateSmooth > 0.5f ? tr ("open", lang) : tr ("closed", lang), col::accentLt },
+        };
+        float y = visual.getY() + 40;
+        for (auto& r : rows)
+        {
+            g.setFont (sans (13.0f)); g.setColour (col::muted);
+            g.drawText (r.label, Rectangle<float> (visual.getX() + 24, y - 10, 170, 20), Justification::centredLeft);
+            auto bar = Rectangle<float> (visual.getX() + 200, y - 5, visual.getWidth() - 360, 10);
+            g.setColour (col::borderDim); g.fillRoundedRectangle (bar, 5);
+            g.setColour (r.c); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * r.frac), 5);
+            g.setFont (mono (13.0f)); g.setColour (col::text);
+            g.drawText (r.value, Rectangle<float> (bar.getRight() + 10, y - 10, 130, 20), Justification::centredRight);
+            y += 52;
+        }
+    }
+
+    // --- Other modules: one big main knob (+ gain reduction for dynamics) ---
+    void drawPlain (Graphics& g)
+    {
+        if (! bigKnob) return;
+        auto kb = bigKnob->getBounds().toFloat();
+        const float x = kb.getRight() + 32;
+        g.setFont (sans (22.0f, true)); g.setColour (col::text);
+        g.drawText (paramLabel (*bigDef, lang), Rectangle<float> (x, kb.getY() + 22, 300, 28), Justification::centredLeft);
+        g.setFont (mono (16.0f)); g.setColour (col::accentLt);
+        g.drawText (paramText (p, bigDef->id), Rectangle<float> (x, kb.getY() + 52, 300, 22), Justification::centredLeft);
+        g.setFont (sans (13.0f)); g.setColour (col::muted);
+        g.drawText (tr ("mainControl", lang), Rectangle<float> (x, kb.getY() + 80, 360, 20), Justification::centredLeft);
+
+        if (module == Comp || module == DeEss)
+        {
+            const float gr = module == Comp ? p.chain.compGr.load() : p.chain.deessGr.load();
+            grSmooth = std::max (gr, grSmooth * 0.92f);
+            auto bar = Rectangle<float> (x, kb.getY() + 108, 220, 6);
+            g.setColour (col::borderDim); g.fillRoundedRectangle (bar, 3);
+            g.setColour (col::amber); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * jlimit (0.0f, 1.0f, grSmooth / 12.0f)), 3);
+            g.setFont (mono (11.0f)); g.setColour (col::muted);
+            g.drawText ("GR " + (grSmooth > 0.05f ? String (-grSmooth, 1) : String ("0.0")) + " dB", Rectangle<float> (bar.getRight() + 10, bar.getY() - 6, 100, 18), Justification::centredLeft);
+        }
+    }
+
+    VocalizerProcessor& p;
+    int module = -1;
+    bool adv = false;
+    Lang lang = Lang::EN;
+    Rectangle<float> visual;
+    TextButton resetBtn;
+    std::vector<const ParamDef*> shown;
+    std::vector<std::unique_ptr<Slider>> sliders;
+    std::vector<std::unique_ptr<SliderAtt>> atts;
+    std::unique_ptr<Slider> bigKnob;
+    std::unique_ptr<SliderAtt> bigAtt;
+    const ParamDef* bigDef = nullptr;
+    float inSmooth = 0, gateSmooth = 1, grSmooth = 0;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Side panel: Auto mix (amount, character, re-analyze) or Help
+// ------------------------------------------------------------------------------------------------
+class SidePanel : public Component
+{
+public:
+    std::function<void()> onReanalyze, onCloseHelp;
+
+    explicit SidePanel (VocalizerProcessor& proc) : p (proc)
+    {
+        setupRotary (amount, nullptr);
+        amount.setDoubleClickReturnValue (true, 0.8);
+        amountAtt = std::make_unique<SliderAtt> (p.apvts, id::autoAmount, amount);
+        addAndMakeVisible (amount);
+
+        for (int i = 0; i < numCharacters; ++i)
+        {
+            auto& b = chars[(size_t) i];
+            b.getProperties().set ("style", "soft");
+            b.setColour (TextButton::buttonColourId, col::bg);
+            b.onClick = [this, i]
+            {
+                if (auto* prm = p.apvts.getParameter (id::character))
+                {
+                    prm->beginChangeGesture();
+                    prm->setValueNotifyingHost (prm->convertTo0to1 ((float) i));
+                    prm->endChangeGesture();
+                }
+            };
+            addAndMakeVisible (b);
+        }
+        reanalyze.getProperties().set ("style", "outline");
+        reanalyze.getProperties().set ("bold", true);
+        reanalyze.onClick = [this] { if (onReanalyze) onReanalyze(); };
+        addAndMakeVisible (reanalyze);
+
+        closeHelp.setButtonText ("x");
+        closeHelp.onClick = [this] { if (onCloseHelp) onCloseHelp(); };
+        addChildComponent (closeHelp);
+    }
+
+    void setState (bool helpOn, int m, Lang l)
+    {
+        help = helpOn; module = m; lang = l;
+        for (int i = 0; i < numCharacters; ++i)
+            chars[(size_t) i].setButtonText (tr (("char" + String (i)).toRawUTF8(), lang));
+        reanalyze.setButtonText (tr ("reanalyze", lang));
+        amount.setVisible (! help);
+        for (auto& b : chars) b.setVisible (! help);
+        reanalyze.setVisible (! help);
+        closeHelp.setVisible (help);
+        repaint();
+    }
+
+    void syncCharacter()
+    {
+        const int c = roundToInt (p.apvts.getRawParameterValue (id::character)->load());
+        for (int i = 0; i < numCharacters; ++i)
+            chars[(size_t) i].setToggleState (i == c, dontSendNotification);
+    }
+
+    void paint (Graphics& g) override
+    {
+        drawPanel (g, getLocalBounds().toFloat(), help ? col::accent : col::border);
+        const float w = (float) getWidth();
+        if (help)
+        {
+            const auto& t = moduleText (module, lang);
+            g.setFont (sans (13.0f, true)); g.setColour (col::accentLt);
+            g.drawText (tr ("help", lang) + u8 (" \xc2\xb7 ") + u8 (t.name), 18, 18, (int) w - 70, 24, Justification::centredLeft);
+            float y = 58;
+            g.setFont (sans (12.5f, true)); g.setColour (col::text);
+            g.drawText (tr ("whatItDoes", lang), 18, (int) y, (int) w - 36, 18, Justification::centredLeft);
+            y += 22;
+            y += drawParagraph (g, u8 (t.what), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText) + 18;
+            g.setFont (sans (12.5f, true)); g.setColour (col::text);
+            g.drawText (tr ("whenToTouch", lang), 18, (int) y, (int) w - 36, 18, Justification::centredLeft);
+            y += 22;
+            drawParagraph (g, u8 (t.tip), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText);
+            drawParagraph (g, tr ("clickModule", lang), { 18, (float) getHeight() - 40, w - 36, 30 }, sans (12.0f), col::muted);
+            return;
+        }
+        g.setFont (mono (11.0f)); g.setColour (col::muted);
+        g.drawText (tr ("autoMix", lang), 18, 18, 200, 20, Justification::centredLeft);
+        g.setFont (sans (14.0f, true)); g.setColour (col::text);
+        g.drawText (tr ("autoAmount", lang), 120, 52, (int) w - 136, 20, Justification::centredLeft);
+        drawParagraph (g, tr ("autoAmountDesc", lang), { 120, 76, w - 136, 50 }, sans (12.0f), col::muted);
+        g.setFont (mono (12.0f)); g.setColour (col::text);
+        g.drawText (paramText (p, id::autoAmount).isEmpty() ? String() : String (roundToInt (p.apvts.getRawParameterValue (id::autoAmount)->load() * 100)) + " %",
+                    amount.getBounds().withTrimmedTop (amount.getHeight() - 4).withHeight (18).translated (0, 4), Justification::centred);
+        g.setFont (sans (12.0f)); g.setColour (col::muted);
+        g.drawText (tr ("character", lang), 18, 164, 200, 18, Justification::centredLeft);
+
+        // analysis summary
+        const auto& a = p.getAnalysis();
+        g.setFont (mono (11.0f));
+        g.setColour (a.valid ? col::accentLt : col::muted);
+        const String summary = a.valid ? (levelText (a.levelDb, a.levelLufs, p.unitsLufs()) + u8 ("  \xc2\xb7  S ") + String (a.sibFreq / 1000.0f, 1) + " kHz")
+                                       : tr ("notAnalyzed", lang);
+        g.drawText (summary, 18, getHeight() - 84, (int) w - 36, 18, Justification::centred);
+    }
+
+    void resized() override
+    {
+        const int w = getWidth();
+        amount.setBounds (18, 46, 88, 88);
+        const int bw = (w - 36 - 6) / 2;
+        for (int i = 0; i < numCharacters; ++i)
+            chars[(size_t) i].setBounds (18 + (i % 2) * (bw + 6), 188 + (i / 2) * 40, bw, 34);
+        reanalyze.setBounds (18, getHeight() - 58, w - 36, 40);
+        closeHelp.setBounds (w - 18 - 28, 16, 28, 28);
+    }
+
+private:
+    VocalizerProcessor& p;
+    bool help = false;
+    int module = 1;
+    Lang lang = Lang::EN;
+    Slider amount;
+    std::unique_ptr<SliderAtt> amountAtt;
+    std::array<TextButton, numCharacters> chars;
+    TextButton reanalyze, closeHelp;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Analysis page: "play 30 s of solo vocals"
+// ------------------------------------------------------------------------------------------------
+class AnalysisPage : public Component
+{
+public:
+    std::function<void()> onLeave;
+
+    explicit AnalysisPage (VocalizerProcessor& proc) : p (proc)
+    {
+        primary.setColour (TextButton::buttonColourId, col::accent);
+        primary.getProperties().set ("bold", true);
+        primary.getProperties().set ("fontSize", 14.0);
+        primary.onClick = [this]
+        {
+            if (p.getCaptureState() == VocalizerProcessor::CaptureState::Capturing) p.stopAndAnalyse();
+            else p.startCapture();
+        };
+        restart.getProperties().set ("fontSize", 14.0);
+        restart.onClick = [this] { p.startCapture(); };
+        skip.getProperties().set ("style", "ghost");
+        skip.getProperties().set ("fontSize", 14.0);
+        skip.setColour (TextButton::textColourOffId, col::accentLt);
+        skip.onClick = [this] { if (onLeave) onLeave(); };
+        for (auto* b : { &primary, &restart, &skip }) addAndMakeVisible (b);
+    }
+
+    void setLang (Lang l) { lang = l; updateTexts(); repaint(); }
+
+    void tick()
+    {
+        updateTexts();
+        p.getWaveform (wave, 96);
+        repaint();
+    }
+
+    void paint (Graphics& g) override
+    {
+        g.fillAll (col::bg);
+        const auto st = p.getCaptureState();
+        const double secs = p.getCapturedSeconds();
+        const auto& a = p.getAnalysis();
+
+        drawPanel (g, left);
+        float x = left.getX() + 32, y = left.getY() + 32, w = left.getWidth() - 64;
+        g.setFont (mono (11.0f)); g.setColour (col::accentLt);
+        g.drawText (tr (st == VocalizerProcessor::CaptureState::Analysing ? "step2" : "step1", lang), (int) x, (int) y, (int) w, 14, Justification::centredLeft);
+        y += 24;
+        g.setFont (sans (36.0f, true)); g.setColour (col::text);
+        g.drawText (tr ("analyzeTitle", lang), (int) x, (int) y, (int) w, 44, Justification::centredLeft);
+        y += 54;
+        y += drawParagraph (g, tr ("analyzeBody", lang), { x, y, std::min (w, 620.0f), 60 }, sans (15.0f), col::muted) + 20;
+
+        // waveform box
+        auto box = Rectangle<float> (x, y, w, left.getBottom() - y - 112);
+        g.setColour (col::bg); g.fillRoundedRectangle (box, 10);
+        g.setColour (col::borderDim); g.drawRoundedRectangle (box, 10, 1);
+        auto inner = box.reduced (16, 14);
+        // status line
+        const bool hearing = p.inPeak.load() > 1.0e-4f;
+        String status = st == VocalizerProcessor::CaptureState::Analysing ? tr ("analyzing", lang)
+                      : st == VocalizerProcessor::CaptureState::Capturing ? (hearing ? tr ("listening", lang) : tr ("waiting", lang))
+                      : String();
+        const bool blink = (Time::getMillisecondCounter() / 500) % 2 == 0;
+        g.setColour (col::accent.withAlpha (st == VocalizerProcessor::CaptureState::Capturing && hearing && ! blink ? 0.35f : 1.0f));
+        g.fillEllipse (inner.getX(), inner.getY() + 3, 10, 10);
+        g.setFont (sans (13.0f, true)); g.setColour (col::text);
+        g.drawText (status, inner.withTrimmedLeft (20).withHeight (16), Justification::centredLeft);
+        auto two = [] (int v) { return String (v).paddedLeft ('0', 2); };
+        g.setFont (mono (13.0f));
+        g.drawText ("00:" + two ((int) secs) + " / 00:30", inner.withHeight (16), Justification::centredRight);
+
+        auto waveR = inner.withTrimmedTop (26).withTrimmedBottom (16);
+        const float bw = waveR.getWidth() / (float) std::max<size_t> (1, wave.size());
+        const float filledFrac = (float) (secs / VocalizerProcessor::captureSeconds);
+        for (size_t i = 0; i < wave.size(); ++i)
+        {
+            const bool done = (float) i / (float) wave.size() < filledFrac;
+            const float h = done ? jlimit (3.0f, waveR.getHeight(), std::pow (wave[i], 0.6f) * waveR.getHeight()) : 3.0f;
+            g.setColour (done ? col::accent : col::border);
+            g.fillRoundedRectangle (waveR.getX() + i * bw + 1, waveR.getCentreY() - h * 0.5f, std::max (1.0f, bw - 3), h, 1.5f);
+        }
+        auto prog = Rectangle<float> (inner.getX(), inner.getBottom() - 4, inner.getWidth(), 4);
+        g.setColour (col::borderDim); g.fillRoundedRectangle (prog, 2);
+        g.setColour (col::accent); g.fillRoundedRectangle (prog.withWidth (prog.getWidth() * jlimit (0.0f, 1.0f, filledFrac)), 2);
+
+        g.setFont (sans (12.0f)); g.setColour (col::muted);
+        g.drawText (tr ("tip", lang), (int) x, (int) left.getBottom() - 40, (int) w, 18, Justification::centredLeft);
+
+        // right: detected values
+        drawPanel (g, detected);
+        float ry = detected.getY() + 20;
+        g.setFont (mono (11.0f)); g.setColour (col::muted);
+        g.drawText (tr ("detected", lang), (int) detected.getX() + 20, (int) ry, 200, 14, Justification::centredLeft);
+        ry += 26;
+        auto dash = u8 ("\xe2\x80\x94");
+        const std::pair<const char*, String> rows[] = {
+            { "level", a.valid ? levelText (a.levelDb, a.levelLufs, p.unitsLufs()) : dash },
+            { "noise", a.valid ? levelText (a.noiseDb, a.noiseLufs, p.unitsLufs()) : dash },
+            { "dynRange", a.valid ? String (a.dynRangeDb, 1) + " dB" : dash },
+            { "mud", a.valid ? String (roundToInt (a.mudFreq)) + " Hz" : dash },
+            { "sibilance", a.valid ? String (a.sibFreq / 1000.0f, 1) + " kHz" : dash },
+            { "lowEnd", a.valid ? String (roundToInt (a.lowFreq)) + " Hz" : dash },
+        };
+        for (auto& [k, v] : rows)
+        {
+            auto rr = Rectangle<float> (detected.getX() + 20, ry, detected.getWidth() - 40, 30);
+            g.setFont (sans (13.0f)); g.setColour (col::muted);
+            g.drawText (tr (k, lang), rr, Justification::centredLeft);
+            g.setFont (mono (13.0f)); g.setColour (col::text);
+            g.drawText (v, rr, Justification::centredRight);
+            g.setColour (Colour (0xff1e1829));
+            g.drawHorizontalLine ((int) rr.getBottom(), rr.getX(), rr.getRight());
+            ry += 32;
+        }
+
+        drawPanel (g, how);
+        float hy = how.getY() + 20;
+        g.setFont (mono (11.0f)); g.setColour (col::muted);
+        g.drawText (tr ("howItWorks", lang), (int) how.getX() + 20, (int) hy, 200, 14, Justification::centredLeft);
+        hy += 30;
+        const int activeStep = st == VocalizerProcessor::CaptureState::Analysing ? 1 : 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool act = i == activeStep;
+            auto c = Rectangle<float> (how.getX() + 20, hy, 26, 26);
+            g.setColour (act ? col::accent : col::border);
+            if (act) g.fillEllipse (c); else g.drawEllipse (c.reduced (0.5f), 1.0f);
+            g.setColour (act ? Colours::white : col::muted); g.setFont (mono (12.0f));
+            g.drawText (String (i + 1), c, Justification::centred);
+            g.setFont (sans (14.0f)); g.setColour (act ? col::text : col::muted);
+            g.drawText (tr (("how" + String (i + 1)).toRawUTF8(), lang), Rectangle<float> (c.getRight() + 12, hy, how.getWidth() - 80, 26), Justification::centredLeft);
+            hy += 40;
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().toFloat().reduced (24);
+        left = r.withTrimmedRight (360);
+        auto right = r.removeFromRight (340);
+        detected = right.removeFromTop (260);
+        how = right.withTrimmedTop (16);
+        const int by = (int) left.getBottom() - 92;
+        primary.setBounds ((int) left.getX() + 32, by, 220, 44);
+        restart.setBounds (primary.getRight() + 12, by, 120, 44);
+        skip.setBounds ((int) left.getRight() - 32 - 300, by, 300, 44);
+    }
+
+private:
+    void updateTexts()
+    {
+        const auto st = p.getCaptureState();
+        primary.setButtonText (st == VocalizerProcessor::CaptureState::Capturing ? tr ("stopAnalyze", lang) : tr ("restart", lang));
+        primary.setEnabled (st != VocalizerProcessor::CaptureState::Analysing
+                            && (st != VocalizerProcessor::CaptureState::Capturing || p.getCapturedSeconds() >= 3.0));
+        restart.setButtonText (tr ("restart", lang));
+        restart.setVisible (st == VocalizerProcessor::CaptureState::Capturing);
+        skip.setButtonText (p.getAnalysis().valid ? tr ("back", lang) : tr ("skip", lang));
+        skip.setEnabled (st != VocalizerProcessor::CaptureState::Analysing);
+    }
+
+    VocalizerProcessor& p;
+    Lang lang = Lang::EN;
+    TextButton primary, restart, skip;
+    Rectangle<float> left, detected, how;
+    std::vector<float> wave;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Content: the whole 1200 x 760 window (scaled by the editor)
+// ------------------------------------------------------------------------------------------------
+class Content : public Component, private Timer, private ValueTree::Listener
+{
+public:
+    explicit Content (VocalizerProcessor& proc) : p (proc), detail (proc), side (proc), page (proc)
+    {
+        auto setupSeg = [this] (TextButton& b, int group)
+        {
+            b.setClickingTogglesState (true);
+            b.setRadioGroupId (group);
+            b.getProperties().set ("style", "ghost");
+            b.getProperties().set ("fontSize", 12.0);
+            addAndMakeVisible (b);
+        };
+        setupSeg (simpleBtn, 1); setupSeg (advBtn, 1);
+        setupSeg (enBtn, 2); setupSeg (czBtn, 2);
+        setupSeg (dbBtn, 3); setupSeg (lufsBtn, 3);
+        dbBtn.setButtonText ("dBFS"); lufsBtn.setButtonText ("LUFS");
+        dbBtn.onClick = [this] { if (dbBtn.getToggleState()) setUi ("units", 0); };
+        lufsBtn.onClick = [this] { if (lufsBtn.getToggleState()) setUi ("units", 1); };
+        enBtn.setButtonText ("EN"); czBtn.setButtonText ("CZ");
+        simpleBtn.onClick = [this] { if (simpleBtn.getToggleState()) setUi ("advanced", false); };
+        advBtn.onClick = [this] { if (advBtn.getToggleState()) setUi ("advanced", true); };
+        enBtn.onClick = [this] { if (enBtn.getToggleState()) setUi ("lang", 0); };
+        czBtn.onClick = [this] { if (czBtn.getToggleState()) setUi ("lang", 1); };
+
+        helpBtn.setClickingTogglesState (true);
+        helpBtn.getProperties().set ("bold", true);
+        helpBtn.onClick = [this] { setUi ("help", helpBtn.getToggleState()); };
+        addAndMakeVisible (helpBtn);
+
+        addAndMakeVisible (bypassBtn);
+        bypassAtt = std::make_unique<ButtonAtt> (p.apvts, id::bypass, bypassBtn);
+
+        for (int m = 0; m < NumModules; ++m)
+        {
+            tiles[(size_t) m] = std::make_unique<ModuleTile> (p, m, [this] (int sel) { setUi ("selected", sel); });
+            addAndMakeVisible (*tiles[(size_t) m]);
+        }
+        addAndMakeVisible (detail);
+        addAndMakeVisible (side);
+        side.onReanalyze = [this] { forcePage = true; p.startCapture(); refresh(); };
+        side.onCloseHelp = [this] { setUi ("help", false); };
+        addChildComponent (page);
+        page.onLeave = [this]
+        {
+            p.cancelCapture();
+            if (! p.getAnalysis().valid)
+            {
+                p.uiState.setProperty ("skipped", true, nullptr);
+                p.applyAuto (true);
+            }
+            forcePage = false;
+            refresh();
+        };
+
+        p.uiState.addListener (this);
+        if (p.needsAnalysisPage() && p.getCaptureState() == VocalizerProcessor::CaptureState::Idle)
+            p.startCapture();
+        refresh();
+        startTimerHz (30);
+    }
+
+    ~Content() override { p.uiState.removeListener (this); }
+
+    void paint (Graphics& g) override
+    {
+        g.fillAll (col::bg);
+        g.setColour (col::header);
+        g.fillRect (0, 0, getWidth(), 56);
+        g.setColour (col::borderDim);
+        g.drawHorizontalLine (55, 0, (float) getWidth());
+
+        drawLogo (g, { 20, 15, 26, 26 });
+        g.setFont (sans (17.0f, true)); g.setColour (col::text);
+        g.drawText ("V O C A L I Z E R", 56, 14, 160, 28, Justification::centredLeft);
+
+        // segmented backgrounds
+        for (auto* pair : { &segView, &segLang, &segUnits })
+        {
+            g.setColour (col::panel); g.fillRoundedRectangle (pair->toFloat(), 8);
+            g.setColour (col::border); g.drawRoundedRectangle (pair->toFloat().reduced (0.5f), 8, 1);
+        }
+
+        // meters
+        const bool lufs = p.unitsLufs();
+        auto meter = [&g, lufs] (int x, const String& label, float peak, float loud, Colour c)
+        {
+            const float v = lufs ? loud : dsp::gainToDb (peak);
+            const float frac = jlimit (0.0f, 1.0f, (v + 60.0f) / 60.0f);
+            g.setFont (mono (11.0f)); g.setColour (col::muted);
+            g.drawText (label, x, 20, 28, 16, Justification::centredLeft);
+            auto bar = Rectangle<float> ((float) x + 28, 25, 50, 6);
+            g.setColour (col::borderDim); g.fillRoundedRectangle (bar, 3);
+            g.setColour (! lufs && v > -0.5f ? col::amber : c); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * frac), 3);
+            g.setColour (col::text);
+            g.drawText (v > -99.0f ? String (v, 1) : String ("-inf"), x + 82, 20, 42, 16, Justification::centredLeft);
+        };
+        meter (meterX, "IN", inSm, inLufsSm, col::accent);
+        meter (meterX + 124, "OUT", outSm, outLufsSm, col::accentLt);
+    }
+
+    void resized() override
+    {
+        segView = { 300, 11, 224, 34 };
+        simpleBtn.setBounds (segView.reduced (3).removeFromLeft (108));
+        advBtn.setBounds (segView.reduced (3).removeFromRight (108));
+        segUnits = { 534, 11, 116, 34 };
+        dbBtn.setBounds (segUnits.reduced (3).removeFromLeft (54));
+        lufsBtn.setBounds (segUnits.reduced (3).removeFromRight (54));
+        meterX = 662;
+        segLang = { 912, 11, 80, 34 };
+        enBtn.setBounds (segLang.reduced (3).removeFromLeft (36));
+        czBtn.setBounds (segLang.reduced (3).removeFromRight (36));
+        helpBtn.setBounds (1000, 11, 132, 34);
+        bypassBtn.setBounds (1140, 11, 40, 34);
+
+        const int tileW = (1160 - 7 * 10) / 8;
+        for (int m = 0; m < NumModules; ++m)
+            tiles[(size_t) m]->setBounds (20 + m * (tileW + 10), 76, tileW, 198);
+        detail.setBounds (20, 288, 854, 452);
+        side.setBounds (890, 288, 290, 452);
+        page.setBounds (0, 56, getWidth(), getHeight() - 56);
+    }
+
+private:
+    void setUi (const char* key, const var& v)
+    {
+        p.uiState.setProperty (key, v, nullptr);
+        refresh();
+    }
+
+    void valueTreePropertyChanged (ValueTree&, const Identifier& prop) override
+    {
+        if (prop.toString() == "analysisDone") forcePage = false;
+        refresh();
+    }
+
+    void refresh()
+    {
+        const Lang lang = p.getLang();
+        const bool adv = p.uiState.getProperty ("advanced", false);
+        const bool help = p.uiState.getProperty ("help", false);
+        const int sel = jlimit (0, NumModules - 1, (int) p.uiState.getProperty ("selected", (int) EQ));
+
+        simpleBtn.setButtonText (tr ("simple", lang));
+        advBtn.setButtonText (tr ("advanced", lang));
+        simpleBtn.setToggleState (! adv, dontSendNotification);
+        advBtn.setToggleState (adv, dontSendNotification);
+        enBtn.setToggleState (lang == Lang::EN, dontSendNotification);
+        czBtn.setToggleState (lang == Lang::CZ, dontSendNotification);
+        dbBtn.setToggleState (! p.unitsLufs(), dontSendNotification);
+        lufsBtn.setToggleState (p.unitsLufs(), dontSendNotification);
+        dbBtn.setTooltip (tr ("unitsTip", lang));
+        lufsBtn.setTooltip (tr ("unitsTip", lang));
+        helpBtn.setButtonText ("?  " + tr ("help", lang));
+        helpBtn.setToggleState (help, dontSendNotification);
+        bypassBtn.setTooltip (tr ("bypass", lang));
+
+        for (int m = 0; m < NumModules; ++m)
+        {
+            tiles[(size_t) m]->setSelected (m == sel);
+            tiles[(size_t) m]->setHelp (help);
+            tiles[(size_t) m]->setLang (lang);
+        }
+        if (sel != shownModule || adv != shownAdv || lang != shownLang)
+        {
+            detail.rebuild (sel, adv, lang);
+            shownModule = sel; shownAdv = adv; shownLang = lang;
+        }
+        side.setState (help, sel, lang);
+        detail.repaint();
+        side.syncCharacter();
+        page.setLang (lang);
+
+        const bool showPage = forcePage || p.needsAnalysisPage()
+                              || p.getCaptureState() == VocalizerProcessor::CaptureState::Analysing;
+        page.setVisible (showPage);
+        repaint();
+    }
+
+    void timerCallback() override
+    {
+        inSm = std::max (p.inPeak.load(), inSm * 0.85f);
+        outSm = std::max (p.outPeak.load(), outSm * 0.85f);
+        inLufsSm += 0.3f * (p.inLoud.momentary.load() - inLufsSm);
+        outLufsSm += 0.3f * (p.outLoud.momentary.load() - outLufsSm);
+        repaint (meterX, 10, 250, 36);
+
+        if (page.isVisible())
+            page.tick();
+        else
+        {
+            detail.repaint();
+            if (++slow % 6 == 0)
+            {
+                for (auto& t : tiles) t->repaint();
+                side.syncCharacter();
+                side.repaint();
+            }
+        }
+    }
+
+    VocalizerProcessor& p;
+    TextButton simpleBtn, advBtn, enBtn, czBtn, dbBtn, lufsBtn, helpBtn;
+    PowerButton bypassBtn;
+    std::unique_ptr<ButtonAtt> bypassAtt;
+    std::array<std::unique_ptr<ModuleTile>, NumModules> tiles;
+    DetailPanel detail;
+    SidePanel side;
+    AnalysisPage page;
+    Rectangle<int> segView, segLang, segUnits;
+    int meterX = 712, slow = 0;
+    float inSm = 0, outSm = 0, inLufsSm = -100, outLufsSm = -100;
+    bool forcePage = false;
+    int shownModule = -1;
+    bool shownAdv = false;
+    Lang shownLang = Lang::EN;
+};
+} // namespace nv::ui
+
+// ------------------------------------------------------------------------------------------------
+VocalizerEditor::VocalizerEditor (VocalizerProcessor& p) : AudioProcessorEditor (p), proc (p)
+{
+    setLookAndFeel (&lnf);
+    content = std::make_unique<Content> (p);
+    addAndMakeVisible (*content);
+    content->setBounds (0, 0, baseW, baseH);
+
+    setResizable (true, true);
+    setResizeLimits (baseW * 6 / 10, baseH * 6 / 10, baseW * 3 / 2, baseH * 3 / 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
+    setSize (baseW * 85 / 100, baseH * 85 / 100);
+}
+
+VocalizerEditor::~VocalizerEditor()
+{
+    content.reset();
+    setLookAndFeel (nullptr);
+}
+
+void VocalizerEditor::paint (Graphics& g) { g.fillAll (col::bg); }
+
+void VocalizerEditor::resized()
+{
+    const float scale = (float) getWidth() / (float) baseW;
+    content->setTransform (AffineTransform::scale (scale));
+}
