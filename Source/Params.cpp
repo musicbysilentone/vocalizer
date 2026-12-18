@@ -85,6 +85,7 @@ juce::String formatValue (const ParamDef& d, float v)
     {
         case U::dB:
             if (juce::String (d.id) == "in_gate" && v <= -89.5f) return "Off";
+            if (juce::String (d.id) == "dl_duck") return juce::String (v, 1) + " dB";   // amount of reduction, no sign
             return signedNum (v, 1) + " dB";
         case U::Hz:
             return v >= 1000.f ? juce::String (v / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
@@ -250,6 +251,11 @@ juce::String tr (const char* key, Lang lang)
         { "open", "open", "otevřený" },
         { "closed", "closed", "zavřený" },
         { "inLevel", "Input level", "Vstupní úroveň" },
+        { "specPre", "Before EQ", "Před EQ" },
+        { "specPost", "After EQ", "Po EQ" },
+        { "eqCurve", "EQ curve", "Křivka EQ" },
+        { "hintCut", "Cut", "Ubrat" },
+        { "hintBoost", "Boost", "Přidat" },
         { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
     };
     for (auto& e : table)

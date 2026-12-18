@@ -257,6 +257,7 @@ public:
                     bigDef = d;
                     bigKnob = std::make_unique<Slider>();
                     setupRotary (*bigKnob, d);
+                    bigKnob->setColour (Slider::backgroundColourId, col::panel);
                     addAndMakeVisible (*bigKnob);
                     bigAtt = std::make_unique<SliderAtt> (p.apvts, d->id, *bigKnob);
                     break;
@@ -264,6 +265,14 @@ public:
         }
         resized();
         repaint();
+    }
+
+    // called by the editor timer (~30 Hz): update the live spectra while the EQ is shown
+    void tick()
+    {
+        if (module != EQ) return;
+        computeSpectrum (p.chain.tapPreEq, specPre);
+        computeSpectrum (p.chain.tapPostEq, specPost);
     }
 
     void paint (Graphics& g) override
@@ -280,6 +289,8 @@ public:
         g.setFont (sans (13.0f));
         g.setColour (col::muted);
         g.drawText (u8 (txt.shortText), (int) (18 + tw + 12), 18, 420, 30, Justification::centredLeft);
+
+        if (module == EQ) drawEqLegend (g);
 
         g.setColour (col::bg);
         g.fillRoundedRectangle (visual, 8.0f);
@@ -366,6 +377,58 @@ private:
         g.setColour (col::border);
         g.drawHorizontalLine ((int) yOf (0), v.getX(), v.getRight());
 
+        // live spectra (own scale: -100 .. -10 dB, tilted +3 dB/oct around 1 kHz so a voice looks ~flat)
+        auto specPath = [&] (const std::vector<float>& spec, bool closed)
+        {
+            Path path;
+            const int pts = (int) spec.size();
+            for (int k = 0; k < pts; ++k)
+            {
+                const float x = v.getX() + v.getWidth() * (float) k / (float) (pts - 1);
+                const float y = jlimit (v.getY(), v.getBottom(), v.getY() + (specTop - spec[(size_t) k]) / (specTop - specBottom) * v.getHeight());
+                if (k == 0) { if (closed) { path.startNewSubPath (x, v.getBottom()); path.lineTo (x, y); } else path.startNewSubPath (x, y); }
+                else path.lineTo (x, y);
+            }
+            if (closed) { path.lineTo (v.getRight(), v.getBottom()); path.closeSubPath(); }
+            return path;
+        };
+        if (specPre.size() > 1)
+        {
+            auto pre = specPath (specPre, true);
+            g.setColour (Colour (0xff3a3050).withAlpha (0.55f));
+            g.fillPath (pre);
+            g.setColour (Colour (0xff5b4f74));
+            g.strokePath (specPath (specPre, false), PathStrokeType (1.0f));
+        }
+        // what the EQ changed: area between "before" and "after" - orange = cut, blue = boost
+        if (specPre.size() > 1 && specPost.size() == specPre.size() && on)
+        {
+            const int pts = (int) specPre.size();
+            auto sy = [&] (float db) { return jlimit (v.getY(), v.getBottom(), v.getY() + (specTop - db) / (specTop - specBottom) * v.getHeight()); };
+            for (int k = 0; k + 1 < pts; ++k)
+            {
+                const float d0 = specPost[(size_t) k] - specPre[(size_t) k], d1 = specPost[(size_t) k + 1] - specPre[(size_t) k + 1];
+                const float d = 0.5f * (d0 + d1);
+                if (std::abs (d) < 0.3f) continue;
+                const float x0 = v.getX() + v.getWidth() * (float) k / (float) (pts - 1);
+                const float x1 = v.getX() + v.getWidth() * (float) (k + 1) / (float) (pts - 1);
+                Path q;
+                q.startNewSubPath (x0, sy (specPre[(size_t) k]));
+                q.lineTo (x1, sy (specPre[(size_t) k + 1]));
+                q.lineTo (x1, sy (specPost[(size_t) k + 1]));
+                q.lineTo (x0, sy (specPost[(size_t) k]));
+                q.closeSubPath();
+                const float strength = jlimit (0.25f, 0.75f, 0.25f + std::abs (d) * 0.08f);
+                g.setColour ((d < 0 ? cutColour : boostColour).withAlpha (strength));
+                g.fillPath (q);
+            }
+        }
+        if (specPost.size() > 1)
+        {
+            g.setColour (col::accentLt.withAlpha (0.9f));
+            g.strokePath (specPath (specPost, false), PathStrokeType (1.6f));
+        }
+
         Path curve, fill;
         bool first = true;
         for (float x = v.getX(); x <= v.getRight(); x += 2.0f)
@@ -378,7 +441,7 @@ private:
         }
         fill.lineTo (v.getRight(), yOf (0));
         fill.closeSubPath();
-        g.setColour (col::accent.withAlpha (0.2f));
+        g.setColour (col::accent.withAlpha (0.12f));
         g.fillPath (fill);
         g.setColour (on ? col::accent : col::muted);
         g.strokePath (curve, PathStrokeType (2.5f));
@@ -392,11 +455,142 @@ private:
             g.setColour (col::text); g.setFont (mono (10.0f));
             g.drawText (String (i + 1), Rectangle<float> (x - 9, y - 9, 18, 18), Justification::centred);
         }
+        if (on)
+        {
+            double minDb = 0, maxDb = 0, minF = 0, maxF = 0;
+            for (double f = 30.0; f <= 16000.0; f *= 1.02)
+            {
+                const double m = mag (f);
+                if (f > std::max (40.0, (double) get ("eq_lowcut") * 1.6) && m < minDb) { minDb = m; minF = f; }
+                if (m > maxDb) { maxDb = m; maxF = f; }
+            }
+            auto tag = [&] (double f, double db, Colour c)
+            {
+                const String t = (db > 0 ? "+" : String::fromUTF8 ("\xe2\x88\x92")) + String (std::abs (db), 1) + " dB @ "
+                               + (f >= 1000.0 ? String (f / 1000.0, 1) + "k" : String (roundToInt (f))) + " Hz";
+                g.setFont (mono (10.5f));
+                const float tw = GlyphArrangement::getStringWidth (mono (10.5f), t) + 12;
+                const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, xOf (f) - tw * 0.5f);
+                const float y = db < 0 ? v.getBottom() - 38 : v.getY() + 6;
+                g.setColour (col::bg.withAlpha (0.85f)); g.fillRoundedRectangle (x, y, tw, 16, 4);
+                g.setColour (c); g.drawRoundedRectangle (x, y, tw, 16, 4, 1.0f);
+                g.drawText (t, Rectangle<float> (x, y, tw, 16), Justification::centred);
+            };
+            if (minDb < -0.5) tag (minF, minDb, cutColour);
+            if (maxDb > 0.5)  tag (maxF, maxDb, boostColour);
+        }
+
         g.setColour (col::muted); g.setFont (mono (10.0f));
         const double labelHz[] = { 100.0, 1000.0, 10000.0 };
         const char* labelTxt[] = { "100", "1k", "10k" };
         for (int i = 0; i < 3; ++i)
             g.drawText (labelTxt[i], Rectangle<float> (xOf (labelHz[i]) - 20, v.getBottom() - 14, 40, 12), Justification::centred);
+    }
+
+    void computeSpectrum (const dsp::AudioTap& tap, std::vector<float>& out)
+    {
+        tap.readLatest (fftBuf.data(), fftSize);
+        std::fill (fftBuf.begin() + fftSize, fftBuf.end(), 0.0f);
+        window.multiplyWithWindowingTable (fftBuf.data(), (size_t) fftSize);
+        fft.performFrequencyOnlyForwardTransform (fftBuf.data(), true);
+
+        const double sr = p.getSampleRate() > 0 ? p.getSampleRate() : 48000.0;
+        const double binHz = sr / fftSize;
+        const int half = fftSize / 2;
+        const float norm = 10.0f * std::log10 (16.0f / ((float) fftSize * (float) fftSize)); // Hann, single-sided
+        const int pts = 240;
+        if ((int) out.size() != pts) out.assign ((size_t) pts, specBottom);
+
+        for (int k = 0; k < pts; ++k)
+        {
+            const double f = 20.0 * std::pow (10.0, 3.0 * k / (pts - 1));
+            const double lo = f / 1.0595, hi = f * 1.0595; // 1/6 octave
+            double power = 0;
+            const double b0 = lo / binHz, b1 = hi / binHz;
+            if (b1 - b0 < 1.0)
+            {   // narrower than one bin: interpolate
+                const double b = jlimit (0.0, (double) half - 2, f / binHz);
+                const int i = (int) b; const float fr = (float) (b - i);
+                const float m = fftBuf[(size_t) i] + fr * (fftBuf[(size_t) i + 1] - fftBuf[(size_t) i]);
+                power = (double) m * m;
+            }
+            else
+            {
+                int cnt = 0;
+                for (int i = std::max (1, (int) std::ceil (b0)); i <= std::min (half - 1, (int) std::floor (b1)); ++i, ++cnt)
+                    power += (double) fftBuf[(size_t) i] * fftBuf[(size_t) i];
+                power /= std::max (1, cnt);
+            }
+            float db = 10.0f * (float) std::log10 (power + 1e-20) + norm + 3.0f * (float) std::log2 (f / 1000.0);
+            db = jlimit (specBottom - 10.0f, specTop + 10.0f, db);
+            float& o = out[(size_t) k];
+            o += (db > o ? 0.5f : 0.12f) * (db - o);   // fast rise, slow fall
+        }
+    }
+
+    // Where to cut / boost, from the 30 s analysis
+    template <typename XOf>
+    void drawHintZones (Graphics& g, Rectangle<float> v, XOf xOf)
+    {
+        const auto& a = p.getAnalysis();
+        if (! a.valid) return;
+        struct Zone { double f1, f2; bool boost; String name; };
+        std::vector<Zone> zones;
+        zones.push_back ({ 20.0, std::max (40.0, (double) a.lowFreq * 0.75), false, "Rumble" });
+        if (a.mudExcessDb > 0.5f) zones.push_back ({ a.mudFreq / 1.4, a.mudFreq * 1.4, false, "Mud" });
+        if (a.pres > 0.5f)        zones.push_back ({ 2000.0, 5000.0, true, "Presence" });
+        else if (a.pres < -0.5f)  zones.push_back ({ 2000.0, 5000.0, false, "Harsh" });
+        zones.push_back ({ a.sibFreq / 1.25, a.sibFreq * 1.25, false, "S \xe2\x86\x92 De-esser" });
+        if (a.air > 0.5f)         zones.push_back ({ 10000.0, 16000.0, true, "Air" });
+
+        const Colour cutC = cutColour, boostC = boostColour;
+        int row = 0;
+        for (auto& z : zones)
+        {
+            const float x1 = xOf (z.f1), x2 = std::min (v.getRight(), xOf (z.f2));
+            const Colour c = z.boost ? boostC : cutC;
+            g.setColour (c.withAlpha (0.09f));
+            g.fillRect (Rectangle<float> (x1, v.getY(), x2 - x1, v.getHeight()));
+            g.setColour (c.withAlpha (0.5f));
+            g.drawVerticalLine ((int) x1, v.getY(), v.getBottom());
+            g.drawVerticalLine ((int) x2, v.getY(), v.getBottom());
+            const String label = tr (z.boost ? "hintBoost" : "hintCut", lang) + ": " + String::fromUTF8 (z.name.toRawUTF8());
+            g.setFont (sans (10.5f, true));
+            const float tw = GlyphArrangement::getStringWidth (sans (10.5f, true), label) + 10;
+            float lx = jlimit (v.getX() + 2, v.getRight() - tw - 2, (x1 + x2) * 0.5f - tw * 0.5f);
+            const float ly = v.getY() + 6 + (float) (row++ % 2) * 18;
+            g.setColour (col::bg.withAlpha (0.85f));
+            g.fillRoundedRectangle (lx, ly, tw, 15, 4);
+            g.setColour (c);
+            g.drawText (label, Rectangle<float> (lx, ly, tw, 15), Justification::centred);
+        }
+    }
+
+    void drawEqLegend (Graphics& g)
+    {
+        const float right = (float) resetBtn.getX() - 16;
+        struct Item { String text; Colour c; int kind; };
+        const Item items[] = {
+            { tr ("specPre", lang), Colour (0xff5b4f74), 0 },
+            { tr ("specPost", lang), col::accentLt, 1 },
+            { tr ("eqCurve", lang), col::accent, 2 },
+            { tr ("hintCut", lang), cutColour, 0 },
+            { tr ("hintBoost", lang), boostColour, 0 },
+        };
+        float x = right;
+        g.setFont (sans (11.5f));
+        for (int i = 4; i >= 0; --i)
+        {
+            const float tw = GlyphArrangement::getStringWidth (sans (11.5f), items[i].text);
+            x -= tw;
+            g.setColour (col::muted);
+            g.drawText (items[i].text, Rectangle<float> (x, 26, tw + 2, 14), Justification::centredLeft);
+            x -= 20;
+            g.setColour (items[i].c);
+            if (items[i].kind == 0) g.fillRect (x, 29.0f, 14.0f, 8.0f);
+            else g.fillRect (x, 32.0f, 14.0f, items[i].kind == 2 ? 2.5f : 1.6f);
+            x -= 16;
+        }
     }
 
     // --- Input: level in, gain applied, gate state ---
@@ -466,6 +660,15 @@ private:
     std::unique_ptr<SliderAtt> bigAtt;
     const ParamDef* bigDef = nullptr;
     float inSmooth = 0, gateSmooth = 1, grSmooth = 0;
+
+    // spectrum analyser
+    static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
+    static constexpr float specTop = -10.0f, specBottom = -100.0f;
+    const Colour cutColour { 0xfffb923c }, boostColour { 0xff60a5fa };
+    juce::dsp::FFT fft { fftOrder };
+    juce::dsp::WindowingFunction<float> window { (size_t) fftSize, juce::dsp::WindowingFunction<float>::hann, false };
+    std::vector<float> fftBuf = std::vector<float> ((size_t) fftSize * 2, 0.0f);
+    std::vector<float> specPre, specPost;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -971,6 +1174,7 @@ private:
             page.tick();
         else
         {
+            detail.tick();
             detail.repaint();
             if (++slow % 6 == 0)
             {

@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 #include <cmath>
+#include <array>
+#include <atomic>
 #include "Params.h"
 
 // All signal processing of the vocal chain. Everything here runs on the audio thread:
@@ -159,6 +161,31 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------------
+// Audio tap for the spectrum analyser: the audio thread writes a mono ring buffer, the UI reads the
+// newest samples. One writer, one reader, no locks (a torn read only shows up as one noisy frame).
+// ------------------------------------------------------------------------------------------------
+struct AudioTap
+{
+    static constexpr int size = 1 << 15; // 32768 samples (~0.7 s at 48 kHz)
+    void push (const float* L, const float* R, int n)
+    {
+        int w = write.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+            buf[(size_t) ((w + i) & (size - 1))] = 0.5f * (L[i] + R[i]);
+        write.store ((w + n) & (size - 1), std::memory_order_release);
+    }
+    // copy the newest `count` samples (count <= size)
+    void readLatest (float* dest, int count) const
+    {
+        const int w = write.load (std::memory_order_acquire);
+        for (int i = 0; i < count; ++i)
+            dest[i] = buf[(size_t) ((w - count + i + size) & (size - 1))];
+    }
+    std::array<float, size> buf {};
+    std::atomic<int> write { 0 };
+};
+
+// ------------------------------------------------------------------------------------------------
 struct Settings
 {
     bool on[8] {};
@@ -223,6 +250,7 @@ public:
 
     // Live readouts for the UI
     std::atomic<float> gateOpen { 1.0f }, compGr { 0.0f }, deessGr { 0.0f };
+    AudioTap tapPreEq, tapPostEq;   // spectrum before / after the EQ
 
     void process (juce::AudioBuffer<float>& buffer, const Settings& s)
     {
@@ -257,6 +285,7 @@ public:
         gateOpen.store (gateSum / (float) juce::jmax (1, n));
 
         // ---------------- 2. EQ ----------------
+        tapPreEq.push (L, R, n);
         if (s.on[1])
             for (int c = 0; c < 2; ++c)
             {
@@ -270,6 +299,8 @@ public:
                     x[i] = airF[c].process (v);
                 }
             }
+
+        tapPostEq.push (L, R, n);
 
         // ---------------- 3. DE-ESSER (split band) ----------------
         if (s.on[2] && s.dsAmount > 0.001f)

@@ -55,7 +55,7 @@ public:
         auto c = b.getCentre();
         const float radius = size * 0.5f - stroke * 0.5f;
 
-        g.setColour (col::bg);
+        g.setColour (s.isColourSpecified (juce::Slider::backgroundColourId) ? s.findColour (juce::Slider::backgroundColourId) : col::bg);
         g.fillEllipse (c.x - radius, c.y - radius, radius * 2, radius * 2);
 
         juce::Path track;
