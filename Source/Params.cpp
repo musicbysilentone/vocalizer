@@ -255,6 +255,8 @@ juce::String tr (const char* key, Lang lang)
         { "specPost", "After EQ", "Po EQ" },
         { "eqCurve", "EQ curve", "Křivka EQ" },
         { "hintCut", "Cut", "Ubrat" },
+        { "changeCut", "Reduced", "Ubráno" },
+        { "changeBoost", "Boosted", "Přidáno" },
         { "hintBoost", "Boost", "Přidat" },
         { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
     };

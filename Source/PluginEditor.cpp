@@ -574,8 +574,8 @@ private:
             { tr ("specPre", lang), preColour.withAlpha (0.6f), 0 },
             { tr ("specPost", lang), col::accentLt, 1 },
             { tr ("eqCurve", lang), col::accent, 2 },
-            { tr ("hintCut", lang), cutColour, 0 },
-            { tr ("hintBoost", lang), boostColour, 0 },
+            { tr ("changeCut", lang), cutColour, 0 },
+            { tr ("changeBoost", lang), boostColour, 0 },
         };
         float x = right;
         g.setFont (sans (11.5f));
