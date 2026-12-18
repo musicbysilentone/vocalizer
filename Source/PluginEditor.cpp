@@ -395,9 +395,9 @@ private:
         if (specPre.size() > 1)
         {
             auto pre = specPath (specPre, true);
-            g.setColour (Colour (0xff3a3050).withAlpha (0.55f));
+            g.setColour (preColour.withAlpha (0.30f));
             g.fillPath (pre);
-            g.setColour (Colour (0xff5b4f74));
+            g.setColour (preColour.withAlpha (0.75f));
             g.strokePath (specPath (specPre, false), PathStrokeType (1.0f));
         }
         // what the EQ changed: area between "before" and "after" - orange = cut, blue = boost
@@ -571,7 +571,7 @@ private:
         const float right = (float) resetBtn.getX() - 16;
         struct Item { String text; Colour c; int kind; };
         const Item items[] = {
-            { tr ("specPre", lang), Colour (0xff5b4f74), 0 },
+            { tr ("specPre", lang), preColour.withAlpha (0.6f), 0 },
             { tr ("specPost", lang), col::accentLt, 1 },
             { tr ("eqCurve", lang), col::accent, 2 },
             { tr ("hintCut", lang), cutColour, 0 },
@@ -664,7 +664,7 @@ private:
     // spectrum analyser
     static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
     static constexpr float specTop = -10.0f, specBottom = -100.0f;
-    const Colour cutColour { 0xfffb923c }, boostColour { 0xff60a5fa };
+    const Colour cutColour { 0xfffb923c }, boostColour { 0xff60a5fa }, preColour { 0xff9a97a8 };
     juce::dsp::FFT fft { fftOrder };
     juce::dsp::WindowingFunction<float> window { (size_t) fftSize, juce::dsp::WindowingFunction<float>::hann, false };
     std::vector<float> fftBuf = std::vector<float> ((size_t) fftSize * 2, 0.0f);
