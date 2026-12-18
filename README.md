@@ -48,8 +48,8 @@ Pak v DAW spusťte nové prohledání pluginů.
 ## Sestavení ze zdrojového kódu
 
 Každý push do `main` sestaví plugin pro Mac i Windows automaticky (záložka **Actions**).
-Vydání verze: zvyšte `VERSION` v `CMakeLists.txt`, přidejte `docs/release-notes/v<verze>.md`
-a pushněte tag `v<verze>` – GitHub vytvoří Release se zipy pro oba systémy.
+Vydání nové verze: zvyšte `VERSION` v `CMakeLists.txt`, přidejte `docs/release-notes/v<verze>.md`
+a pushněte do `main` – po úspěšném sestavení GitHub sám vytvoří Release `v<verze>` se zipy pro oba systémy.
 
 Ručně (CMake 3.22+, na Macu Xcode, na Windows Visual Studio 2022 s C++):
 
