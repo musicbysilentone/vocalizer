@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0 – 2026-12-18
+
+### Novinky / New
+- **Mix fit:** VOCALIZER na stopě s beatem se přepne do režimu Link a uhýbá vokálu – frekvenčně
+  (jen kolidující pásma) nebo jako sidechain (celý beat). Výběr stopy v poli Source, živý graf.
+  **Mix fit:** a VOCALIZER on the beat track switches to Link mode and ducks for the vocal –
+  per frequency band or as a whole (sidechain). Pick the track under Source; live graph.
+- **Styl / Style:** Pop, R&B, Hip-hop, Rock, Acoustic – automatika nastaví vše podle cílového zvuku
+  žánru (EQ vůči měření hlasu, komprese, saturace, efekty, stereo). / The automatic setup aims at the
+  genre's target sound.
+- **Živé spektrum v EQ / Live spectrum in the EQ:** před/po EQ, oranžově ubráno, modře přidáno, štítky.
+- **Body v grafu EQ jdou tahat myší / EQ graph points can be dragged** (frekvence i úroveň, dvojklik = reset).
+- **EQ Mix** na dlaždici EQ – jak silně se celý EQ uplatní. / On the EQ tile – how strongly the whole EQ applies.
+- **Saturace / Saturation:** volba typu **Tube** nebo **Overdrive**. / Choice of Tube or Overdrive.
+- **EQ reverbu / Reverb EQ:** Low cut, High cut, Mid + Mid freq, s grafem a tahatelnými body.
+
+### Změny / Changes
+- Srovnané rozložení: dlaždice, ovladače a panely na jedné mřížce. / Aligned layout on one grid.
+- Ducking u Delaye bez znaménka; velké knoby lépe vidět. / Delay Ducking without sign; clearer big knobs.
+- Windows build překládá zdrojáky jako UTF-8 (správná čeština). / Windows build compiles sources as UTF-8.
+
 ## 1.0.1 – 2026-12-18
 
 - Výrobce pluginu je teď silenTone (v DAW je vedle GUNMAN a MELODIZER). ID pluginu se nezměnilo, staré projekty fungují.

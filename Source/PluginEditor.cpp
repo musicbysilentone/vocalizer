@@ -156,10 +156,12 @@ public:
             g.fillEllipse (nameR.getCentreX() + tw * 0.5f + 4, nameR.getCentreY() - 3, 6, 6);
         }
 
+        // labels on one common baseline for every tile (one or two knobs)
+        const float colW = knobs.size() > 1 ? r.getWidth() * 0.5f - 4 : r.getWidth() - 12;
         for (size_t i = 0; i < knobs.size(); ++i)
         {
             auto kb = knobs[i]->getBounds().toFloat();
-            auto colR = Rectangle<float> (kb.getCentreX() - 40, kb.getBottom() + 3, 80, 13);
+            auto colR = Rectangle<float> (kb.getCentreX() - colW * 0.5f, labelY, colW, 13);
             g.setFont (sans (10.5f));
             g.setColour (col::muted);
             g.drawText (paramLabel (*defs[i], lang), colR, Justification::centred);
@@ -170,20 +172,25 @@ public:
 
         if (help)
         {
-            auto hr = Rectangle<float> (8, textBottom + 6, r.getWidth() - 16, 40);
+            auto hr = Rectangle<float> (8, labelY + 30, r.getWidth() - 16, 32);
             drawParagraph (g, u8 (txt.shortText), hr, sans (11.0f), col::accentLt, Justification::centredTop);
         }
     }
 
     void resized() override
     {
+        // every tile: name at the top, knobs centred on one line, labels on one baseline, switch at the bottom
         const int w = getWidth();
+        constexpr int knobCentreY = 62;
         if (knobs.size() == 1)
-            knobs[0]->setBounds (w / 2 - 28, 34, 56, 56);
+            knobs[0]->setBounds (w / 2 - 26, knobCentreY - 26, 52, 52);
         else
             for (size_t i = 0; i < knobs.size(); ++i)
-                knobs[i]->setBounds ((int) (w * (i == 0 ? 0.27f : 0.73f)) - 21, 40, 42, 42);
-        textBottom = (float) (knobs.empty() ? 60 : knobs[0]->getBottom() + 29);
+            {
+                const int cx = (int) std::round (w * (i == 0 ? 0.28f : 0.72f));
+                knobs[i]->setBounds (cx - 21, knobCentreY - 21, 42, 42);
+            }
+        labelY = (float) knobCentreY + 32;
         power.setBounds (w / 2 - 20, getHeight() - 30, 40, 22);
     }
 
@@ -200,7 +207,7 @@ private:
     std::function<void (int)> select;
     bool selected = false, help = false;
     Lang lang = Lang::EN;
-    float textBottom = 120;
+    float labelY = 94;
     ToggleButton power;
     std::unique_ptr<ButtonAtt> powerAtt;
     std::vector<std::unique_ptr<Slider>> knobs;
@@ -209,9 +216,64 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------------
+// Segmented switch bound to a stepped parameter (Tube | Overdrive, Sidechain | Frequency)
+// ------------------------------------------------------------------------------------------------
+class ParamSegment : public Component
+{
+public:
+    ParamSegment (VocalizerProcessor& proc, const char* paramId, std::initializer_list<const char*> labels)
+        : p (proc), pid (paramId)
+    {
+        int i = 0;
+        for (auto* l : labels)
+        {
+            auto b = std::make_unique<TextButton> (l);
+            b->getProperties().set ("style", "ghost");
+            b->getProperties().set ("fontSize", 12.0);
+            b->onClick = [this, i] { set ((float) i); };
+            addAndMakeVisible (*b);
+            buttons.push_back (std::move (b));
+            ++i;
+        }
+        sync();
+    }
+    void sync()
+    {
+        const int cur = roundToInt (p.apvts.getRawParameterValue (pid)->load());
+        for (size_t i = 0; i < buttons.size(); ++i)
+            buttons[i]->setToggleState ((int) i == cur, dontSendNotification);
+    }
+    void paint (Graphics& g) override
+    {
+        g.setColour (col::bg); g.fillRoundedRectangle (getLocalBounds().toFloat(), 8);
+        g.setColour (col::border); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8, 1);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (3);
+        const int w = r.getWidth() / (int) buttons.size();
+        for (auto& b : buttons) b->setBounds (r.removeFromLeft (w));
+    }
+private:
+    void set (float v)
+    {
+        if (auto* prm = p.apvts.getParameter (pid))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        }
+        sync();
+    }
+    VocalizerProcessor& p;
+    const char* pid;
+    std::vector<std::unique_ptr<TextButton>> buttons;
+};
+
+// ------------------------------------------------------------------------------------------------
 // Detail panel: picture of what the module does + its controls (Simple: up to 3 sliders, Advanced: all)
 // ------------------------------------------------------------------------------------------------
-class DetailPanel : public Component
+class DetailPanel : public Component, private ComboBox::Listener
 {
 public:
     explicit DetailPanel (VocalizerProcessor& proc) : p (proc)
@@ -221,17 +283,19 @@ public:
         resetBtn.setColour (TextButton::textColourOffId, col::accentLt);
         resetBtn.onClick = [this] { if (module >= 0) p.resetModuleToAuto (module); };
         addAndMakeVisible (resetBtn);
+        sourceBox.addListener (this);
+        addChildComponent (sourceBox);
     }
 
     void rebuild (int m, bool advanced, Lang l)
     {
         module = m; adv = advanced; lang = l;
         atts.clear(); sliders.clear(); shown.clear();
-        bigAtt.reset(); bigKnob.reset();
+        bigAtt.reset(); bigKnob.reset(); segment.reset();
         resetBtn.setButtonText (tr ("resetAuto", lang));
 
         for (auto* d : paramsOf (m))
-            if (adv || d->simple)
+            if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode)
                 shown.push_back (d);
 
         for (auto* d : shown)
@@ -249,7 +313,13 @@ public:
             sliders.push_back (std::move (s));
         }
 
-        if (m != EQ && m != Input)
+        if (m == Sat)    segment = std::make_unique<ParamSegment> (p, "st_type", std::initializer_list<const char*> { "Tube", "Overdrive" });
+        if (m == MixFit) segment = std::make_unique<ParamSegment> (p, "mf_mode", std::initializer_list<const char*> { "Sidechain", "Frequency" });
+        if (segment) addAndMakeVisible (*segment);
+        sourceBox.setVisible (m == MixFit);
+        if (m == MixFit) refreshSources (true);
+
+        if (m == DeEss || m == Comp || m == Sat || m == Delay || m == Stereo)
         {
             for (auto* d : paramsOf (m))
                 if (d->tile)
@@ -267,12 +337,16 @@ public:
         repaint();
     }
 
-    // called by the editor timer (~30 Hz): update the live spectra while the EQ is shown
+    // called by the editor timer (~30 Hz)
     void tick()
     {
-        if (module != EQ) return;
-        computeSpectrum (p.chain.tapPreEq, specPre);
-        computeSpectrum (p.chain.tapPostEq, specPost);
+        if (module == EQ)
+        {
+            computeSpectrum (p.chain.tapPreEq, specPre);
+            computeSpectrum (p.chain.tapPostEq, specPost);
+        }
+        if (segment && ++slowTick % 10 == 0) segment->sync();
+        if (module == MixFit && slowTick % 15 == 0) refreshSources (false);
     }
 
     void paint (Graphics& g) override
@@ -284,18 +358,28 @@ public:
         g.setFont (sans (20.0f, true));
         g.setColour (col::text);
         const String title = u8 (txt.name);
-        g.drawText (title, 18, 18, 300, 30, Justification::centredLeft);
+        g.drawText (title, pad, 16, 300, 30, Justification::centredLeft);
         const float tw = GlyphArrangement::getStringWidth (sans (20.0f, true), title);
-        g.setFont (sans (13.0f));
-        g.setColour (col::muted);
-        g.drawText (u8 (txt.shortText), (int) (18 + tw + 12), 18, 420, 30, Justification::centredLeft);
-
+        if (module != MixFit)
+        {
+            g.setFont (sans (13.0f));
+            g.setColour (col::muted);
+            g.drawText (u8 (txt.shortText), (int) (pad + tw + 12), 16, 300, 30, Justification::centredLeft);
+        }
         if (module == EQ) drawEqLegend (g);
+        if (module == MixFit)
+        {
+            g.setFont (sans (12.0f)); g.setColour (col::muted);
+            g.drawText (tr ("source", lang), sourceBox.getX() - 56, 16, 50, 30, Justification::centredRight);
+        }
 
         g.setColour (col::bg);
         g.fillRoundedRectangle (visual, 8.0f);
+        nodes.clear();
         if (module == EQ) drawEq (g);
+        else if (module == Reverb) drawReverbEq (g);
         else if (module == Input) drawInput (g);
+        else if (module == MixFit) drawFit (g);
         else drawPlain (g);
 
         // labels + values of the controls
@@ -313,9 +397,9 @@ public:
             else
             {
                 g.setFont (sans (13.0f)); g.setColour (col::text);
-                g.drawText (paramLabel (*shown[i], lang), Rectangle<float> (18, sb.getY(), 140, sb.getHeight()), Justification::centredLeft);
+                g.drawText (paramLabel (*shown[i], lang), Rectangle<float> ((float) pad, sb.getY(), labelW, sb.getHeight()), Justification::centredLeft);
                 g.setFont (mono (13.0f));
-                g.drawText (paramText (p, shown[i]->id), Rectangle<float> (sb.getRight() + 10, sb.getY(), 100, sb.getHeight()), Justification::centredRight);
+                g.drawText (paramText (p, shown[i]->id), Rectangle<float> ((float) getWidth() - pad - valueW, sb.getY(), valueW, sb.getHeight()), Justification::centredRight);
             }
         }
     }
@@ -323,61 +407,194 @@ public:
     void resized() override
     {
         const int w = getWidth();
-        resetBtn.setBounds (w - 18 - 130, 18, 130, 30);
-        visual = Rectangle<float> (18, 62, (float) w - 36, 200);
+        resetBtn.setBounds (w - pad - 120, 16, 120, 30);
+        int headerRight = resetBtn.getX() - 10;
+        if (segment)
+        {
+            const int sw = module == MixFit ? 190 : 170;
+            segment->setBounds (headerRight - sw, 16, sw, 30);
+            headerRight = segment->getX() - 10;
+        }
+        if (module == MixFit)
+            sourceBox.setBounds (headerRight - 210, 16, 210, 30);
 
+        visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, 210);
         if (bigKnob)
             bigKnob->setBounds ((int) visual.getCentreX() - 170, (int) visual.getCentreY() - 65, 130, 130);
 
-        const int top = 280;
+        const int top = (int) visual.getBottom() + 18;
         if (adv)
         {
             const int count = (int) sliders.size();
-            const int colW = std::min (120, (w - 36) / std::max (1, count));
-            const int startX = (w - colW * count) / 2;
+            const int colW = std::min (120, (int) visual.getWidth() / std::max (1, count));
+            const int startX = (int) visual.getCentreX() - colW * count / 2;
             for (int i = 0; i < count; ++i)
                 sliders[(size_t) i]->setBounds (startX + i * colW + colW / 2 - 27, top, 54, 54);
         }
         else
             for (size_t i = 0; i < sliders.size(); ++i)
-                sliders[i]->setBounds (170, top + (int) i * 44, w - 170 - 130, 34);
+                sliders[i]->setBounds (pad + (int) labelW + 12, top + (int) i * 44, w - 2 * pad - (int) labelW - (int) valueW - 24, 34);
+    }
+
+    // ---------- dragging the points of the EQ / reverb EQ graphs ----------
+    void mouseMove (const MouseEvent& e) override
+    {
+        setMouseCursor (hitNode (e.position) >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+    }
+
+    void mouseDown (const MouseEvent& e) override
+    {
+        dragNode = hitNode (e.position);
+        if (dragNode < 0) return;
+        for (auto* id : { nodes[(size_t) dragNode].xParam, nodes[(size_t) dragNode].yParam })
+            if (id != nullptr) if (auto* prm = p.apvts.getParameter (id)) prm->beginChangeGesture();
+    }
+
+    void mouseDrag (const MouseEvent& e) override
+    {
+        if (dragNode < 0 || dragNode >= (int) nodes.size()) return;
+        const auto& nd = nodes[(size_t) dragNode];
+        if (nd.xParam != nullptr)
+            setRaw (nd.xParam, (float) freqAt (e.position.x));
+        if (nd.yParam != nullptr)
+        {
+            float db = dbAt (e.position.y);
+            if (nd.yScale > 0.01f) db /= nd.yScale;        // EQ Mix scales the gains
+            setRaw (nd.yParam, db);
+        }
+        repaint();
+    }
+
+    void mouseUp (const MouseEvent&) override
+    {
+        if (dragNode >= 0 && dragNode < (int) nodes.size())
+            for (auto* id : { nodes[(size_t) dragNode].xParam, nodes[(size_t) dragNode].yParam })
+                if (id != nullptr) if (auto* prm = p.apvts.getParameter (id)) prm->endChangeGesture();
+        dragNode = -1;
+    }
+
+    void mouseDoubleClick (const MouseEvent& e) override
+    {
+        const int n = hitNode (e.position);
+        if (n < 0) return;
+        for (auto* id : { nodes[(size_t) n].xParam, nodes[(size_t) n].yParam })
+            if (id != nullptr)
+                if (auto* d = findDef (id))
+                    if (auto* prm = p.apvts.getParameter (id))
+                    {
+                        prm->beginChangeGesture();
+                        prm->setValueNotifyingHost (prm->convertTo0to1 (d->def));
+                        prm->endChangeGesture();
+                    }
     }
 
 private:
-    // --- EQ: draw the actual response of the current settings ---
+    struct Node { float x, y; const char* xParam; const char* yParam; float yScale; };
+
+    int hitNode (Point<float> pos) const
+    {
+        int best = -1; float bestD = 15.0f;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            const float d = pos.getDistanceFrom ({ nodes[i].x, nodes[i].y });
+            if (d < bestD) { bestD = d; best = (int) i; }
+        }
+        return best;
+    }
+    Rectangle<float> graphArea() const { return visual.reduced (0, 6); }
+    double freqAt (float x) const { auto v = graphArea(); return 20.0 * std::pow (10.0, 3.0 * jlimit (0.0f, 1.0f, (x - v.getX()) / v.getWidth())); }
+    float dbAt (float y) const { auto v = graphArea(); return (v.getCentreY() - y) / (v.getHeight() * 0.5f) * 15.0f; }
+    float xOfF (double f) const { auto v = graphArea(); return v.getX() + (float) (std::log10 (f / 20.0) / 3.0) * v.getWidth(); }
+    float yOfDb (double db) const { auto v = graphArea(); return v.getCentreY() - (float) (db / 15.0) * v.getHeight() * 0.5f; }
+
+    void setRaw (const char* pid, float value)
+    {
+        if (auto* prm = p.apvts.getParameter (pid))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+    }
+    float get (const char* pid) const { return p.apvts.getRawParameterValue (pid)->load(); }
+
+    static double magOf (std::initializer_list<const dsp::Biquad*> filters, double f, double sr)
+    {
+        const double w = MathConstants<double>::twoPi * f / sr;
+        const std::complex<double> z1 = std::polar (1.0, -w), z2 = z1 * z1;
+        double m = 1.0;
+        for (auto* b : filters)
+            m *= std::abs ((double) b->b0 + (double) b->b1 * z1 + (double) b->b2 * z2)
+               / std::abs (1.0 + (double) b->a1 * z1 + (double) b->a2 * z2);
+        return 20.0 * std::log10 (std::max (m, 1e-6));
+    }
+
+    void drawGrid (Graphics& g)
+    {
+        const auto v = graphArea();
+        g.setColour (col::borderDim);
+        for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
+            g.drawVerticalLine ((int) xOfF (f), v.getY(), v.getBottom());
+        g.setColour (col::border);
+        g.drawHorizontalLine ((int) yOfDb (0), v.getX(), v.getRight());
+    }
+
+    void drawFreqLabels (Graphics& g)
+    {
+        const auto v = graphArea();
+        g.setColour (col::muted); g.setFont (mono (10.0f));
+        const double labelHz[] = { 100.0, 1000.0, 10000.0 };
+        const char* labelTxt[] = { "100", "1k", "10k" };
+        for (int i = 0; i < 3; ++i)
+            g.drawText (labelTxt[i], Rectangle<float> (xOfF (labelHz[i]) - 20, v.getBottom() - 14, 40, 12), Justification::centred);
+    }
+
+    // curve + fill + draggable numbered points
+    template <typename Mag>
+    void drawCurveAndNodes (Graphics& g, Mag mag, bool on, const std::vector<std::tuple<double, const char*, const char*, float, String>>& pts)
+    {
+        const auto v = graphArea();
+        Path curve, fill;
+        bool first = true;
+        for (float x = v.getX(); x <= v.getRight(); x += 2.0f)
+        {
+            const double f = 20.0 * std::pow (10.0, 3.0 * (x - v.getX()) / v.getWidth());
+            const float y = jlimit (v.getY(), v.getBottom(), yOfDb (on ? mag (f) : 0.0));
+            if (first) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, yOfDb (0)); first = false; }
+            else curve.lineTo (x, y);
+            fill.lineTo (x, y);
+        }
+        fill.lineTo (v.getRight(), yOfDb (0));
+        fill.closeSubPath();
+        g.setColour (col::accent.withAlpha (0.12f));
+        g.fillPath (fill);
+        g.setColour (on ? col::accent : col::muted);
+        g.strokePath (curve, PathStrokeType (2.5f));
+
+        for (auto& [f, xp, yp, yScale, label] : pts)
+        {
+            const float x = xOfF (f), y = jlimit (v.getY() + 9, v.getBottom() - 9, yOfDb (on ? mag (f) : 0.0));
+            const bool active = dragNode >= 0 && dragNode == (int) nodes.size();
+            g.setColour (active ? col::accent : col::bg); g.fillEllipse (x - 10, y - 10, 20, 20);
+            g.setColour (col::accent); g.drawEllipse (x - 10, y - 10, 20, 20, 2.0f);
+            g.setColour (col::text); g.setFont (mono (10.0f));
+            g.drawText (label, Rectangle<float> (x - 10, y - 10, 20, 20), Justification::centred);
+            nodes.push_back ({ x, y, xp, yp, yScale });
+        }
+    }
+
+    // --- EQ: live spectrum before/after + EQ curve with draggable points ---
     void drawEq (Graphics& g)
     {
         const double sr = 48000.0;
-        auto get = [this] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
         const bool on = get ("eq_on") > 0.5f;
+        const float mix = get ("eq_mix");
         dsp::Biquad h1, h2, mud, pres, air;
         h1.highpass (sr, get ("eq_lowcut"), 0.54); h2.highpass (sr, get ("eq_lowcut"), 1.31);
-        mud.peak (sr, get ("eq_mud_freq"), 1.0, get ("eq_mud"));
-        pres.peak (sr, get ("eq_pres_freq"), 0.9, get ("eq_pres"));
-        air.highShelf (sr, 10000.0, get ("eq_air"));
+        mud.peak (sr, get ("eq_mud_freq"), 1.0, get ("eq_mud") * mix);
+        pres.peak (sr, get ("eq_pres_freq"), 0.9, get ("eq_pres") * mix);
+        air.highShelf (sr, 10000.0, get ("eq_air") * mix);
+        auto mag = [&] (double f) { return magOf ({ &h1, &h2, &mud, &pres, &air }, f, sr); };
+        const auto v = graphArea();
 
-        auto mag = [&] (double f)
-        {
-            const double w = MathConstants<double>::twoPi * f / sr;
-            const std::complex<double> z1 = std::polar (1.0, -w), z2 = z1 * z1;
-            double m = 1.0;
-            for (auto* b : { &h1, &h2, &mud, &pres, &air })
-                m *= std::abs ((double) b->b0 + (double) b->b1 * z1 + (double) b->b2 * z2)
-                   / std::abs (1.0 + (double) b->a1 * z1 + (double) b->a2 * z2);
-            return 20.0 * std::log10 (std::max (m, 1e-6));
-        };
+        drawGrid (g);
 
-        const auto v = visual.reduced (0, 6);
-        auto xOf = [&] (double f) { return v.getX() + (float) (std::log10 (f / 20.0) / 3.0) * v.getWidth(); };
-        auto yOf = [&] (double db) { return v.getCentreY() - (float) (db / 15.0) * v.getHeight() * 0.5f; };
-
-        g.setColour (col::borderDim);
-        for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
-            g.drawVerticalLine ((int) xOf (f), v.getY(), v.getBottom());
-        g.setColour (col::border);
-        g.drawHorizontalLine ((int) yOf (0), v.getX(), v.getRight());
-
-        // live spectra (own scale: -100 .. -10 dB, tilted +3 dB/oct around 1 kHz so a voice looks ~flat)
         auto specPath = [&] (const std::vector<float>& spec, bool closed)
         {
             Path path;
@@ -394,21 +611,19 @@ private:
         };
         if (specPre.size() > 1)
         {
-            auto pre = specPath (specPre, true);
             g.setColour (preColour.withAlpha (0.30f));
-            g.fillPath (pre);
+            g.fillPath (specPath (specPre, true));
             g.setColour (preColour.withAlpha (0.75f));
             g.strokePath (specPath (specPre, false), PathStrokeType (1.0f));
         }
-        // what the EQ changed: area between "before" and "after" - orange = cut, blue = boost
+        // what the EQ changed: area between "before" and "after" - orange = reduced, blue = boosted
         if (specPre.size() > 1 && specPost.size() == specPre.size() && on)
         {
             const int pts = (int) specPre.size();
             auto sy = [&] (float db) { return jlimit (v.getY(), v.getBottom(), v.getY() + (specTop - db) / (specTop - specBottom) * v.getHeight()); };
             for (int k = 0; k + 1 < pts; ++k)
             {
-                const float d0 = specPost[(size_t) k] - specPre[(size_t) k], d1 = specPost[(size_t) k + 1] - specPre[(size_t) k + 1];
-                const float d = 0.5f * (d0 + d1);
+                const float d = 0.5f * ((specPost[(size_t) k] - specPre[(size_t) k]) + (specPost[(size_t) k + 1] - specPre[(size_t) k + 1]));
                 if (std::abs (d) < 0.3f) continue;
                 const float x0 = v.getX() + v.getWidth() * (float) k / (float) (pts - 1);
                 const float x1 = v.getX() + v.getWidth() * (float) (k + 1) / (float) (pts - 1);
@@ -418,8 +633,7 @@ private:
                 q.lineTo (x1, sy (specPost[(size_t) k + 1]));
                 q.lineTo (x0, sy (specPost[(size_t) k]));
                 q.closeSubPath();
-                const float strength = jlimit (0.25f, 0.75f, 0.25f + std::abs (d) * 0.08f);
-                g.setColour ((d < 0 ? cutColour : boostColour).withAlpha (strength));
+                g.setColour ((d < 0 ? cutColour : boostColour).withAlpha (jlimit (0.25f, 0.75f, 0.25f + std::abs (d) * 0.08f)));
                 g.fillPath (q);
             }
         }
@@ -429,32 +643,12 @@ private:
             g.strokePath (specPath (specPost, false), PathStrokeType (1.6f));
         }
 
-        Path curve, fill;
-        bool first = true;
-        for (float x = v.getX(); x <= v.getRight(); x += 2.0f)
-        {
-            const double f = 20.0 * std::pow (10.0, 3.0 * (x - v.getX()) / v.getWidth());
-            const float y = jlimit (v.getY(), v.getBottom(), yOf (on ? mag (f) : 0.0));
-            if (first) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, yOf (0)); first = false; }
-            else curve.lineTo (x, y);
-            fill.lineTo (x, y);
-        }
-        fill.lineTo (v.getRight(), yOf (0));
-        fill.closeSubPath();
-        g.setColour (col::accent.withAlpha (0.12f));
-        g.fillPath (fill);
-        g.setColour (on ? col::accent : col::muted);
-        g.strokePath (curve, PathStrokeType (2.5f));
+        drawCurveAndNodes (g, mag, on, {
+            { (double) get ("eq_lowcut"), "eq_lowcut", nullptr, 0.0f, "1" },
+            { (double) get ("eq_mud_freq"), "eq_mud_freq", "eq_mud", mix, "2" },
+            { (double) get ("eq_pres_freq"), "eq_pres_freq", "eq_pres", mix, "3" },
+            { 10000.0, nullptr, "eq_air", mix, "4" } });
 
-        const double nodes[] = { get ("eq_lowcut"), get ("eq_mud_freq"), get ("eq_pres_freq"), 10000.0 };
-        for (int i = 0; i < 4; ++i)
-        {
-            const float x = xOf (nodes[i]), y = jlimit (v.getY() + 9, v.getBottom() - 9, yOf (on ? mag (nodes[i]) : 0.0));
-            g.setColour (col::bg); g.fillEllipse (x - 9, y - 9, 18, 18);
-            g.setColour (col::accent); g.drawEllipse (x - 9, y - 9, 18, 18, 2.0f);
-            g.setColour (col::text); g.setFont (mono (10.0f));
-            g.drawText (String (i + 1), Rectangle<float> (x - 9, y - 9, 18, 18), Justification::centred);
-        }
         if (on)
         {
             double minDb = 0, maxDb = 0, minF = 0, maxF = 0;
@@ -470,7 +664,7 @@ private:
                                + (f >= 1000.0 ? String (f / 1000.0, 1) + "k" : String (roundToInt (f))) + " Hz";
                 g.setFont (mono (10.5f));
                 const float tw = GlyphArrangement::getStringWidth (mono (10.5f), t) + 12;
-                const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, xOf (f) - tw * 0.5f);
+                const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, xOfF (f) - tw * 0.5f);
                 const float y = db < 0 ? v.getBottom() - 38 : v.getY() + 6;
                 g.setColour (col::bg.withAlpha (0.85f)); g.fillRoundedRectangle (x, y, tw, 16, 4);
                 g.setColour (c); g.drawRoundedRectangle (x, y, tw, 16, 4, 1.0f);
@@ -479,12 +673,27 @@ private:
             if (minDb < -0.5) tag (minF, minDb, cutColour);
             if (maxDb > 0.5)  tag (maxF, maxDb, boostColour);
         }
+        drawFreqLabels (g);
+    }
 
-        g.setColour (col::muted); g.setFont (mono (10.0f));
-        const double labelHz[] = { 100.0, 1000.0, 10000.0 };
-        const char* labelTxt[] = { "100", "1k", "10k" };
-        for (int i = 0; i < 3; ++i)
-            g.drawText (labelTxt[i], Rectangle<float> (xOf (labelHz[i]) - 20, v.getBottom() - 14, 40, 12), Justification::centred);
+    // --- Reverb: the reverb's EQ with draggable points (low cut, mid, high cut) + size/mix knob info ---
+    void drawReverbEq (Graphics& g)
+    {
+        const double sr = 48000.0;
+        const bool on = get ("rv_on") > 0.5f;
+        dsp::Biquad lc, hc, mid;
+        lc.highpass (sr, get ("rv_lowcut"), 0.7071);
+        hc.lowpass (sr, get ("rv_highcut"), 0.7071);
+        mid.peak (sr, get ("rv_mid_freq"), 0.8, get ("rv_mid"));
+        auto mag = [&] (double f) { return magOf ({ &lc, &hc, &mid }, f, sr); };
+        drawGrid (g);
+        drawCurveAndNodes (g, mag, on, {
+            { (double) get ("rv_lowcut"), "rv_lowcut", nullptr, 0.0f, "L" },
+            { (double) get ("rv_mid_freq"), "rv_mid_freq", "rv_mid", 1.0f, "M" },
+            { (double) get ("rv_highcut"), "rv_highcut", nullptr, 0.0f, "H" } });
+        g.setFont (sans (11.5f)); g.setColour (col::muted);
+        g.drawText (tr ("reverbEq", lang), graphArea().reduced (10, 6).withHeight (16), Justification::topLeft);
+        drawFreqLabels (g);
     }
 
     void computeSpectrum (const dsp::AudioTap& tap, std::vector<float>& out)
@@ -504,11 +713,10 @@ private:
         for (int k = 0; k < pts; ++k)
         {
             const double f = 20.0 * std::pow (10.0, 3.0 * k / (pts - 1));
-            const double lo = f / 1.0595, hi = f * 1.0595; // 1/6 octave
+            const double b0 = (f / 1.0595) / binHz, b1 = (f * 1.0595) / binHz; // 1/6 octave
             double power = 0;
-            const double b0 = lo / binHz, b1 = hi / binHz;
             if (b1 - b0 < 1.0)
-            {   // narrower than one bin: interpolate
+            {
                 const double b = jlimit (0.0, (double) half - 2, f / binHz);
                 const int i = (int) b; const float fr = (float) (b - i);
                 const float m = fftBuf[(size_t) i] + fr * (fftBuf[(size_t) i + 1] - fftBuf[(size_t) i]);
@@ -525,44 +733,6 @@ private:
             db = jlimit (specBottom - 10.0f, specTop + 10.0f, db);
             float& o = out[(size_t) k];
             o += (db > o ? 0.5f : 0.12f) * (db - o);   // fast rise, slow fall
-        }
-    }
-
-    // Where to cut / boost, from the 30 s analysis
-    template <typename XOf>
-    void drawHintZones (Graphics& g, Rectangle<float> v, XOf xOf)
-    {
-        const auto& a = p.getAnalysis();
-        if (! a.valid) return;
-        struct Zone { double f1, f2; bool boost; String name; };
-        std::vector<Zone> zones;
-        zones.push_back ({ 20.0, std::max (40.0, (double) a.lowFreq * 0.75), false, "Rumble" });
-        if (a.mudExcessDb > 0.5f) zones.push_back ({ a.mudFreq / 1.4, a.mudFreq * 1.4, false, "Mud" });
-        if (a.pres > 0.5f)        zones.push_back ({ 2000.0, 5000.0, true, "Presence" });
-        else if (a.pres < -0.5f)  zones.push_back ({ 2000.0, 5000.0, false, "Harsh" });
-        zones.push_back ({ a.sibFreq / 1.25, a.sibFreq * 1.25, false, "S \xe2\x86\x92 De-esser" });
-        if (a.air > 0.5f)         zones.push_back ({ 10000.0, 16000.0, true, "Air" });
-
-        const Colour cutC = cutColour, boostC = boostColour;
-        int row = 0;
-        for (auto& z : zones)
-        {
-            const float x1 = xOf (z.f1), x2 = std::min (v.getRight(), xOf (z.f2));
-            const Colour c = z.boost ? boostC : cutC;
-            g.setColour (c.withAlpha (0.09f));
-            g.fillRect (Rectangle<float> (x1, v.getY(), x2 - x1, v.getHeight()));
-            g.setColour (c.withAlpha (0.5f));
-            g.drawVerticalLine ((int) x1, v.getY(), v.getBottom());
-            g.drawVerticalLine ((int) x2, v.getY(), v.getBottom());
-            const String label = tr (z.boost ? "hintBoost" : "hintCut", lang) + ": " + String::fromUTF8 (z.name.toRawUTF8());
-            g.setFont (sans (10.5f, true));
-            const float tw = GlyphArrangement::getStringWidth (sans (10.5f, true), label) + 10;
-            float lx = jlimit (v.getX() + 2, v.getRight() - tw - 2, (x1 + x2) * 0.5f - tw * 0.5f);
-            const float ly = v.getY() + 6 + (float) (row++ % 2) * 18;
-            g.setColour (col::bg.withAlpha (0.85f));
-            g.fillRoundedRectangle (lx, ly, tw, 15, 4);
-            g.setColour (c);
-            g.drawText (label, Rectangle<float> (lx, ly, tw, 15), Justification::centred);
         }
     }
 
@@ -584,11 +754,11 @@ private:
             const float tw = GlyphArrangement::getStringWidth (sans (11.5f), items[i].text);
             x -= tw;
             g.setColour (col::muted);
-            g.drawText (items[i].text, Rectangle<float> (x, 26, tw + 2, 14), Justification::centredLeft);
+            g.drawText (items[i].text, Rectangle<float> (x, 24, tw + 2, 14), Justification::centredLeft);
             x -= 20;
             g.setColour (items[i].c);
-            if (items[i].kind == 0) g.fillRect (x, 29.0f, 14.0f, 8.0f);
-            else g.fillRect (x, 32.0f, 14.0f, items[i].kind == 2 ? 2.5f : 1.6f);
+            if (items[i].kind == 0) g.fillRect (x, 27.0f, 14.0f, 8.0f);
+            else g.fillRect (x, 30.0f, 14.0f, items[i].kind == 2 ? 2.5f : 1.6f);
             x -= 16;
         }
     }
@@ -605,10 +775,10 @@ private:
         struct Row { String label; float frac; String value; Colour c; };
         const Row rows[] = {
             { tr ("inLevel", lang), jlimit (0.0f, 1.0f, (shownLevel + 60.0f) / 60.0f), levelText (inDb, inLufs, lufs), Colour (0xff3a3050) },
-            { tr ("before", lang), jlimit (0.0f, 1.0f, (p.apvts.getRawParameterValue ("in_gain")->load() + 24.0f) / 48.0f), paramText (p, "in_gain"), col::accent },
+            { tr ("before", lang), jlimit (0.0f, 1.0f, (get ("in_gain") + 24.0f) / 48.0f), paramText (p, "in_gain"), col::accent },
             { tr ("gateState", lang), gateSmooth, gateSmooth > 0.5f ? tr ("open", lang) : tr ("closed", lang), col::accentLt },
         };
-        float y = visual.getY() + 40;
+        float y = visual.getY() + 50;
         for (auto& r : rows)
         {
             g.setFont (sans (13.0f)); g.setColour (col::muted);
@@ -618,7 +788,7 @@ private:
             g.setColour (r.c); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * r.frac), 5);
             g.setFont (mono (13.0f)); g.setColour (col::text);
             g.drawText (r.value, Rectangle<float> (bar.getRight() + 10, y - 10, 130, 20), Justification::centredRight);
-            y += 52;
+            y += 55;
         }
     }
 
@@ -647,19 +817,123 @@ private:
         }
     }
 
+    // --- Mix fit: per band - vocal activity and how much the linked beat is turned down ---
+    void drawFit (Graphics& g)
+    {
+        const auto v = visual.reduced (20, 16);
+        const int slot = p.getLinkTargetSlot();
+        const bool linked = slot >= 0;
+        auto* sl = linked ? &link::Registry::get().slot (slot) : nullptr;
+        const bool beatAlive = sl != nullptr && juce::Time::getMillisecondCounterHiRes() - sl->linkStamp.load() < 500.0;
+
+        if (! linked)
+        {
+            g.setFont (sans (15.0f, true)); g.setColour (col::text);
+            g.drawText (tr ("noLink", lang), v.withHeight (24), Justification::centredLeft);
+            drawParagraph (g, tr ("fitHowTo", lang), v.withTrimmedTop (32).withWidth (std::min (v.getWidth(), 560.0f)), sans (13.0f), col::muted);
+            drawParagraph (g, tr ("linkInProcess", lang), v.withTrimmedTop (90).withWidth (std::min (v.getWidth(), 560.0f)), sans (12.0f), col::muted);
+            return;
+        }
+
+        // focus range
+        const float lo = get ("mf_lo"), hi = get ("mf_hi");
+        const bool freqMode = get ("mf_mode") > 0.5f;
+        const float bandW = v.getWidth() / (float) link::numBands;
+        const float barTop = v.getY() + 26, barH = v.getHeight() - 54;
+        const float maxRed = 12.0f;
+
+        g.setFont (sans (12.0f)); g.setColour (beatAlive ? col::green : col::muted);
+        g.drawText ((beatAlive ? tr ("fitReceiving", lang) + ": " : tr ("fitNoSignal", lang) + ": ") + p.getLinkTargetName(),
+                    v.withHeight (18), Justification::centredLeft);
+
+        for (int b = 0; b < link::numBands; ++b)
+        {
+            const float f = link::bandCentres[b];
+            const bool inFocus = f >= lo / 1.2f && f <= hi * 1.2f;
+            auto col = Rectangle<float> (v.getX() + b * bandW + 8, barTop, bandW - 16, barH);
+            g.setColour (inFocus ? col::panel : col::bg.brighter (0.02f));
+            g.fillRoundedRectangle (col, 4);
+
+            // vocal activity (bottom-up, purple)
+            const float vdb = p.chain.fitBandDb[(size_t) b].load();
+            const float act = jlimit (0.0f, 1.0f, (vdb + 70.0f) / 60.0f);
+            g.setColour (col::accent.withAlpha (0.55f));
+            g.fillRoundedRectangle (col.withTrimmedTop (col.getHeight() * (1.0f - act)).withTrimmedLeft (col.getWidth() * 0.55f), 3);
+
+            // reduction of the beat (top-down, orange)
+            const float red = freqMode ? (beatAlive ? sl->reductionDb[(size_t) b].load() : 0.0f)
+                                       : (beatAlive ? sl->broadbandDb.load() : 0.0f);
+            redSmooth[b] += 0.3f * (red - redSmooth[b]);
+            g.setColour (cutColour.withAlpha (0.8f));
+            g.fillRoundedRectangle (col.withHeight (col.getHeight() * jlimit (0.0f, 1.0f, redSmooth[b] / maxRed)).withTrimmedRight (col.getWidth() * 0.5f), 3);
+
+            g.setFont (mono (10.0f)); g.setColour (col::muted);
+            g.drawText (f >= 1000.f ? String (f / 1000.f, 1) + "k" : String (roundToInt (f)), Rectangle<float> (col.getX(), col.getBottom() + 4, col.getWidth(), 12), Justification::centred);
+            if (redSmooth[b] > 0.3f)
+            {
+                g.setColour (col::text);
+                g.drawText (String::fromUTF8 ("\xe2\x88\x92") + String (redSmooth[b], 1), Rectangle<float> (col.getX(), col.getY() + 4, col.getWidth(), 12), Justification::centred);
+            }
+        }
+        // legend
+        g.setFont (sans (11.5f));
+        const float ly = v.getY();
+        float lx = v.getRight() - 250;
+        g.setColour (cutColour); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
+        g.setColour (col::muted); g.drawText (tr ("beatDucked", lang), Rectangle<float> (lx + 18, ly, 130, 18), Justification::centredLeft);
+        lx += 150;
+        g.setColour (col::accent.withAlpha (0.7f)); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
+        g.setColour (col::muted); g.drawText (tr ("vocalBands", lang), Rectangle<float> (lx + 18, ly, 80, 18), Justification::centredLeft);
+    }
+
+    // ---------- Mix fit source list ----------
+    void refreshSources (bool force)
+    {
+        auto links = p.availableLinks();
+        p.refreshLinkTarget();
+        String sig;
+        for (auto& l : links) sig << l.id << ":" << l.name << ";";
+        sig << "|" << p.getLinkTargetId() << (int) lang;
+        if (! force && sig == sourcesSig) return;
+        sourcesSig = sig;
+        sourceBox.clear (dontSendNotification);
+        sourceBox.addItem (u8 ("\xe2\x80\x94 ") + tr ("noLink", lang), 1);
+        int selectedItem = 1;
+        for (auto& l : links)
+        {
+            sourceBox.addItem (l.name, l.id + 1);
+            if (l.id == p.getLinkTargetId()) selectedItem = l.id + 1;
+        }
+        sourceBox.setSelectedId (selectedItem, dontSendNotification);
+    }
+
+    void comboBoxChanged (ComboBox*) override
+    {
+        const int id = sourceBox.getSelectedId();
+        p.selectLinkTarget (id <= 1 ? 0 : id - 1);
+        sourcesSig = {};
+        repaint();
+    }
+
     VocalizerProcessor& p;
-    int module = -1;
+    int module = -1, slowTick = 0, dragNode = -1;
     bool adv = false;
     Lang lang = Lang::EN;
+    static constexpr int pad = 18;
+    static constexpr float labelW = 140.0f, valueW = 100.0f;
     Rectangle<float> visual;
     TextButton resetBtn;
+    ComboBox sourceBox;
+    String sourcesSig;
+    std::unique_ptr<ParamSegment> segment;
     std::vector<const ParamDef*> shown;
     std::vector<std::unique_ptr<Slider>> sliders;
     std::vector<std::unique_ptr<SliderAtt>> atts;
     std::unique_ptr<Slider> bigKnob;
     std::unique_ptr<SliderAtt> bigAtt;
     const ParamDef* bigDef = nullptr;
-    float inSmooth = 0, gateSmooth = 1, grSmooth = 0;
+    std::vector<Node> nodes;
+    float inSmooth = 0, gateSmooth = 1, grSmooth = 0, redSmooth[link::numBands] {};
 
     // spectrum analyser
     static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
@@ -713,6 +987,10 @@ public:
         outputAtt = std::make_unique<SliderAtt> (p.apvts, id::outGain, output);
         addAndMakeVisible (output);
 
+        for (int i = 0; i < numStyles; ++i) style.addItem (styleNames[i], i + 1);
+        styleAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, id::style, style);
+        addAndMakeVisible (style);
+
         closeHelp.setButtonText ("x");
         closeHelp.onClick = [this] { if (onCloseHelp) onCloseHelp(); };
         addChildComponent (closeHelp);
@@ -728,6 +1006,8 @@ public:
         for (auto& b : chars) b.setVisible (! help);
         reanalyze.setVisible (! help);
         output.setVisible (! help);
+        style.setVisible (! help);
+        style.setTooltip (tr ("styleTip", lang));
         closeHelp.setVisible (help);
         repaint();
     }
@@ -761,18 +1041,20 @@ public:
             return;
         }
         g.setFont (mono (11.0f)); g.setColour (col::muted);
-        g.drawText (tr ("autoMix", lang), 18, 18, 200, 20, Justification::centredLeft);
+        g.drawText (tr ("autoMix", lang), pad, 16, 200, 20, Justification::centredLeft);
+        const float tx = (float) amount.getRight() + 16;
         g.setFont (sans (14.0f, true)); g.setColour (col::text);
-        g.drawText (tr ("autoAmount", lang), 120, 52, (int) w - 136, 20, Justification::centredLeft);
-        drawParagraph (g, tr ("autoAmountDesc", lang), { 120, 76, w - 136, 50 }, sans (12.0f), col::muted);
+        g.drawText (tr ("autoAmount", lang), (int) tx, 50, (int) (w - tx - pad), 20, Justification::centredLeft);
+        drawParagraph (g, tr ("autoAmountDesc", lang), { tx, 72, w - tx - pad, 50 }, sans (12.0f), col::muted);
         g.setFont (mono (12.0f)); g.setColour (col::text);
-        g.drawText (paramText (p, id::autoAmount).isEmpty() ? String() : String (roundToInt (p.apvts.getRawParameterValue (id::autoAmount)->load() * 100)) + " %",
-                    amount.getBounds().withTrimmedTop (amount.getHeight() - 4).withHeight (18).translated (0, 4), Justification::centred);
+        g.drawText (String (roundToInt (p.apvts.getRawParameterValue (id::autoAmount)->load() * 100)) + " %",
+                    amount.getX(), amount.getBottom() + 2, amount.getWidth(), 16, Justification::centred);
         g.setFont (sans (12.0f)); g.setColour (col::muted);
-        g.drawText (tr ("character", lang), 18, 164, 200, 18, Justification::centredLeft);
-        g.drawText (tr ("output", lang), 18, 286, 200, 18, Justification::centredLeft);
+        g.drawText (tr ("style", lang), pad, style.getY() - 20, 200, 18, Justification::centredLeft);
+        g.drawText (tr ("character", lang), pad, chars[0].getY() - 20, 200, 18, Justification::centredLeft);
+        g.drawText (tr ("output", lang), pad, output.getY() - 20, 200, 18, Justification::centredLeft);
         g.setFont (mono (12.0f)); g.setColour (col::text);
-        g.drawText (paramText (p, id::outGain), (int) w - 18 - 90, 286, 90, 18, Justification::centredRight);
+        g.drawText (paramText (p, id::outGain), (int) w - pad - 90, output.getY() - 20, 90, 18, Justification::centredRight);
 
         // analysis summary
         const auto& a = p.getAnalysis();
@@ -780,19 +1062,20 @@ public:
         g.setColour (a.valid ? col::accentLt : col::muted);
         const String summary = a.valid ? (levelText (a.levelDb, a.levelLufs, p.unitsLufs()) + u8 ("  \xc2\xb7  S ") + String (a.sibFreq / 1000.0f, 1) + " kHz")
                                        : tr ("notAnalyzed", lang);
-        g.drawText (summary, 18, getHeight() - 84, (int) w - 36, 18, Justification::centred);
+        g.drawText (summary, pad, reanalyze.getY() - 26, (int) w - 2 * pad, 18, Justification::centred);
     }
 
     void resized() override
     {
-        const int w = getWidth();
-        amount.setBounds (18, 46, 88, 88);
-        const int bw = (w - 36 - 6) / 2;
+        const int w = getWidth(), inner = w - 2 * pad;
+        amount.setBounds (pad, 42, 80, 80);
+        style.setBounds (pad, 164, inner, 30);
+        const int bw = (inner - 6) / 2;
         for (int i = 0; i < numCharacters; ++i)
-            chars[(size_t) i].setBounds (18 + (i % 2) * (bw + 6), 188 + (i / 2) * 40, bw, 34);
-        reanalyze.setBounds (18, getHeight() - 58, w - 36, 40);
-        output.setBounds (18, 308, w - 36, 28);
-        closeHelp.setBounds (w - 18 - 28, 16, 28, 28);
+            chars[(size_t) i].setBounds (pad + (i % 2) * (bw + 6), 226 + (i / 2) * 38, bw, 32);
+        output.setBounds (pad, 324, inner, 26);
+        reanalyze.setBounds (pad, getHeight() - pad - 40, inner, 40);
+        closeHelp.setBounds (w - pad - 28, 16, 28, 28);
     }
 
 private:
@@ -800,8 +1083,11 @@ private:
     bool help = false;
     int module = 1;
     Lang lang = Lang::EN;
+    static constexpr int pad = 18;
     Slider amount, output;
     std::unique_ptr<SliderAtt> amountAtt, outputAtt;
+    ComboBox style;
+    std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> styleAtt;
     std::array<TextButton, numCharacters> chars;
     TextButton reanalyze, closeHelp;
 };
@@ -812,7 +1098,7 @@ private:
 class AnalysisPage : public Component
 {
 public:
-    std::function<void()> onLeave;
+    std::function<void()> onLeave, onUseAsLink;
 
     explicit AnalysisPage (VocalizerProcessor& proc) : p (proc)
     {
@@ -830,7 +1116,9 @@ public:
         skip.getProperties().set ("fontSize", 14.0);
         skip.setColour (TextButton::textColourOffId, col::accentLt);
         skip.onClick = [this] { if (onLeave) onLeave(); };
-        for (auto* b : { &primary, &restart, &skip }) addAndMakeVisible (b);
+        linkBtn.getProperties().set ("style", "outline");
+        linkBtn.onClick = [this] { if (onUseAsLink) onUseAsLink(); };
+        for (auto* b : { &primary, &restart, &skip, &linkBtn }) addAndMakeVisible (b);
     }
 
     void setLang (Lang l) { lang = l; updateTexts(); repaint(); }
@@ -953,6 +1241,7 @@ public:
         primary.setBounds ((int) left.getX() + 32, by, 220, 44);
         restart.setBounds (primary.getRight() + 12, by, 120, 44);
         skip.setBounds ((int) left.getRight() - 32 - 300, by, 300, 44);
+        linkBtn.setBounds ((int) how.getX() + 20, (int) how.getBottom() - 20 - 40, (int) how.getWidth() - 40, 40);
     }
 
 private:
@@ -966,13 +1255,107 @@ private:
         restart.setVisible (st == VocalizerProcessor::CaptureState::Capturing);
         skip.setButtonText (p.getAnalysis().valid ? tr ("back", lang) : tr ("skip", lang));
         skip.setEnabled (st != VocalizerProcessor::CaptureState::Analysing);
+        linkBtn.setButtonText (tr ("useAsLink", lang));
     }
 
     VocalizerProcessor& p;
     Lang lang = Lang::EN;
-    TextButton primary, restart, skip;
+    TextButton primary, restart, skip, linkBtn;
     Rectangle<float> left, detected, how;
     std::vector<float> wave;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Link view: this instance sits on the beat track and makes room for a vocal (Mix fit)
+// ------------------------------------------------------------------------------------------------
+class LinkView : public Component
+{
+public:
+    std::function<void()> onBackToVocal;
+
+    explicit LinkView (VocalizerProcessor& proc) : p (proc)
+    {
+        name.setText (p.getLinkName(), dontSendNotification);
+        name.setFont (sans (15.0f));
+        name.setJustification (Justification::centredLeft);
+        name.setIndents (10, 0);
+        name.onReturnKey = [this] { p.setLinkName (name.getText()); name.setText (p.getLinkName(), dontSendNotification); };
+        name.onFocusLost = name.onReturnKey;
+        addAndMakeVisible (name);
+        back.getProperties().set ("style", "outline");
+        back.onClick = [this] { if (onBackToVocal) onBackToVocal(); };
+        addAndMakeVisible (back);
+    }
+
+    void setLang (Lang l) { lang = l; back.setButtonText (tr ("switchToVocal", lang)); repaint(); }
+    void sync() { if (! name.hasKeyboardFocus (true)) name.setText (p.getLinkName(), dontSendNotification); }
+
+    void paint (Graphics& g) override
+    {
+        g.fillAll (col::bg);
+        drawPanel (g, panel);
+        const float x = panel.getX() + 32, w = panel.getWidth() - 64;
+        g.setFont (sans (30.0f, true)); g.setColour (col::text);
+        g.drawText (tr ("linkTitle", lang), (int) x, (int) panel.getY() + 28, (int) w, 40, Justification::centredLeft);
+        drawParagraph (g, tr ("linkBody", lang), { x, panel.getY() + 76, std::min (w, 700.0f), 60 }, sans (14.0f), col::muted);
+        g.setFont (sans (12.0f)); g.setColour (col::muted);
+        g.drawText (tr ("linkName", lang), (int) x, name.getY() - 22, 400, 18, Justification::centredLeft);
+
+        // status
+        const int idx = p.getOwnSlot();
+        bool active = false;
+        if (idx >= 0)
+        {
+            auto& sl = link::Registry::get().slot (idx);
+            active = sl.enabled.load() != 0 && Time::getMillisecondCounterHiRes() - sl.vocalStamp.load() < 500.0;
+        }
+        const float sy = (float) name.getBottom() + 26;
+        g.setColour (active ? col::green : col::muted);
+        g.fillEllipse (x, sy + 4, 10, 10);
+        g.setFont (sans (14.0f, true)); g.setColour (col::text);
+        g.drawText (tr (active ? "linkActive" : "linkWaiting", lang), (int) x + 20, (int) sy, (int) w - 20, 18, Justification::centredLeft);
+
+        // how much each band of this track is turned down
+        auto meters = Rectangle<float> (x, sy + 40, w, panel.getBottom() - sy - 140);
+        g.setColour (col::bg); g.fillRoundedRectangle (meters, 8);
+        const float bw = meters.getWidth() / (float) link::numBands;
+        for (int b = 0; b < link::numBands; ++b)
+        {
+            const float red = idx >= 0 ? std::max (link::Registry::get().slot (idx).reductionDb[(size_t) b].load(),
+                                                   link::Registry::get().slot (idx).broadbandDb.load()) : 0.0f;
+            sm[b] += 0.3f * (red - sm[b]);
+            auto c = Rectangle<float> (meters.getX() + b * bw + 10, meters.getY() + 14, bw - 20, meters.getHeight() - 44);
+            g.setColour (col::panel); g.fillRoundedRectangle (c, 4);
+            g.setColour (Colour (0xfffb923c).withAlpha (0.85f));
+            g.fillRoundedRectangle (c.withHeight (c.getHeight() * jlimit (0.0f, 1.0f, sm[b] / 12.0f)), 4);
+            g.setFont (mono (10.0f)); g.setColour (col::muted);
+            const float f = link::bandCentres[b];
+            g.drawText (f >= 1000.f ? String (f / 1000.f, 1) + "k" : String (roundToInt (f)), Rectangle<float> (c.getX(), c.getBottom() + 6, c.getWidth(), 12), Justification::centred);
+            if (sm[b] > 0.3f)
+            {
+                g.setColour (col::text);
+                g.drawText (String::fromUTF8 ("\xe2\x88\x92") + String (sm[b], 1), Rectangle<float> (c.getX(), c.getY() + 4, c.getWidth(), 12), Justification::centred);
+            }
+        }
+        g.setFont (sans (12.0f)); g.setColour (col::muted);
+        g.drawText (tr ("beatDucked", lang), meters.withHeight (14).translated (0, -18).toNearestInt(), Justification::centredLeft);
+        drawParagraph (g, tr ("linkInProcess", lang), { x, panel.getBottom() - 46, w - 320, 40 }, sans (12.0f), col::muted);
+    }
+
+    void resized() override
+    {
+        panel = getLocalBounds().toFloat().reduced (20);
+        name.setBounds ((int) panel.getX() + 32, (int) panel.getY() + 170, 360, 34);
+        back.setBounds ((int) panel.getRight() - 32 - 280, (int) panel.getBottom() - 32 - 40, 280, 40);
+    }
+
+private:
+    VocalizerProcessor& p;
+    Lang lang = Lang::EN;
+    Rectangle<float> panel;
+    TextEditor name;
+    TextButton back;
+    float sm[link::numBands] {};
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -981,7 +1364,7 @@ private:
 class Content : public Component, private Timer, private ValueTree::Listener
 {
 public:
-    explicit Content (VocalizerProcessor& proc) : p (proc), detail (proc), side (proc), page (proc)
+    explicit Content (VocalizerProcessor& proc) : p (proc), detail (proc), side (proc), page (proc), linkView (proc)
     {
         auto setupSeg = [this] (TextButton& b, int group)
         {
@@ -1033,8 +1416,18 @@ public:
             refresh();
         };
 
+        page.onUseAsLink = [this]
+        {
+            p.setLinkMode (true);
+            p.uiState.setProperty ("skipped", true, nullptr);
+            forcePage = false;
+            refresh();
+        };
+        addChildComponent (linkView);
+        linkView.onBackToVocal = [this] { p.setLinkMode (false); refresh(); };
+
         p.uiState.addListener (this);
-        if (p.needsAnalysisPage() && p.getCaptureState() == VocalizerProcessor::CaptureState::Idle)
+        if (! p.isLinkMode() && p.needsAnalysisPage() && p.getCaptureState() == VocalizerProcessor::CaptureState::Idle)
             p.startCapture();
         refresh();
         startTimerHz (30);
@@ -1061,6 +1454,7 @@ public:
         // segmented backgrounds
         for (auto* pair : { &segView, &segLang, &segUnits })
         {
+            if (pair == &segView && p.isLinkMode()) continue;
             g.setColour (col::panel); g.fillRoundedRectangle (pair->toFloat(), 8);
             g.setColour (col::border); g.drawRoundedRectangle (pair->toFloat().reduced (0.5f), 8, 1);
         }
@@ -1098,12 +1492,18 @@ public:
         helpBtn.setBounds (1000, 11, 132, 34);
         bypassBtn.setBounds (1140, 11, 40, 34);
 
-        const int tileW = (1160 - 7 * 10) / 8;
+        // one grid: 20 px margins, 10 px between tiles, 16 px between panels
+        constexpr int margin = 20, gap = 10, tileY = 76, tileH = 168, sideW = 290;
+        const int tileW = (getWidth() - 2 * margin - (NumModules - 1) * gap) / NumModules;
+        const int rowW = tileW * NumModules + gap * (NumModules - 1);
+        const int x0 = (getWidth() - rowW) / 2;
         for (int m = 0; m < NumModules; ++m)
-            tiles[(size_t) m]->setBounds (20 + m * (tileW + 10), 76, tileW, 198);
-        detail.setBounds (20, 288, 854, 452);
-        side.setBounds (890, 288, 290, 452);
+            tiles[(size_t) m]->setBounds (x0 + m * (tileW + gap), tileY, tileW, tileH);
+        const int panelY = tileY + tileH + 14, panelH = getHeight() - panelY - margin;
+        detail.setBounds (x0, panelY, rowW - sideW - 16, panelH);
+        side.setBounds (x0 + rowW - sideW, panelY, sideW, panelH);
         page.setBounds (0, 56, getWidth(), getHeight() - 56);
+        linkView.setBounds (0, 56, getWidth(), getHeight() - 56);
     }
 
 private:
@@ -1156,9 +1556,15 @@ private:
         side.syncCharacter();
         page.setLang (lang);
 
-        const bool showPage = forcePage || p.needsAnalysisPage()
-                              || p.getCaptureState() == VocalizerProcessor::CaptureState::Analysing;
+        const bool linkMode = p.isLinkMode();
+        const bool showPage = ! linkMode && (forcePage || p.needsAnalysisPage()
+                              || p.getCaptureState() == VocalizerProcessor::CaptureState::Analysing);
         page.setVisible (showPage);
+        linkView.setVisible (linkMode);
+        linkView.setLang (lang);
+        for (auto* c : std::initializer_list<Component*> { &simpleBtn, &advBtn, &helpBtn, &detail, &side })
+            c->setVisible (! linkMode);
+        for (auto& t : tiles) t->setVisible (! linkMode);
         repaint();
     }
 
@@ -1170,7 +1576,12 @@ private:
         outLufsSm += 0.3f * (p.outLoud.momentary.load() - outLufsSm);
         repaint (meterX, 10, 250, 36);
 
-        if (page.isVisible())
+        if (linkView.isVisible())
+        {
+            linkView.repaint();
+            if (++slow % 15 == 0) linkView.sync();
+        }
+        else if (page.isVisible())
             page.tick();
         else
         {
@@ -1193,6 +1604,7 @@ private:
     DetailPanel detail;
     SidePanel side;
     AnalysisPage page;
+    LinkView linkView;
     Rectangle<int> segView, segLang, segUnits;
     int meterX = 712, slow = 0;
     float inSm = 0, outSm = 0, inLufsSm = -100, outLufsSm = -100;

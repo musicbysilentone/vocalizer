@@ -12,8 +12,9 @@ const std::vector<ParamDef>& paramDefs()
         { "in_gate",      "Gate",          "Gate",               -90.f, -20.f,  -80.f,  -55.f,   U::dB,      Input,  true,  true  },
         { "in_gate_rel",  "Gate release",  "Gate release",        10.f,  500.f,  80.f,   100.f,  U::ms,      Input,  false, false },
 
+        { "eq_mix",       "Mix",           "Mix",                  0.f,   1.f,   1.f,    0.f,    U::Percent, EQ,     false, true  },
         { "eq_lowcut",    "Low cut",       "Low cut",             20.f,  300.f,  80.f,   100.f,  U::Hz,      EQ,     true,  false },
-        { "eq_pres",      "Presence",      "Presence",            -6.f,   9.f,   0.f,    0.f,    U::dB,      EQ,     true,  true  },
+        { "eq_pres",      "Presence",      "Presence",            -6.f,   9.f,   0.f,    0.f,    U::dB,      EQ,     true,  false },
         { "eq_air",       "Air",           "Air",              -3.f,   9.f,   0.f,    0.f,    U::dB,      EQ,     true,  false },
         { "eq_mud",       "Mud",           "Mud",          -12.f,   6.f,   0.f,    0.f,    U::dB,      EQ,     false, false },
         { "eq_mud_freq",  "Mud freq",      "Mud freq",   150.f,  800.f,  320.f,  350.f,  U::Hz,      EQ,     false, false },
@@ -27,6 +28,7 @@ const std::vector<ParamDef>& paramDefs()
         { "cp_makeup",    "Makeup",        "Makeup",           -6.f,  12.f,   0.f,    0.f,    U::dB,      Comp,   false, false },
 
         { "st_drive",     "Warmth",        "Warmth",                0.f,   1.f,   0.2f,   0.f,    U::Percent, Sat,    true,  true  },
+        { "st_type",      "Type",          "Type",                 0.f,   1.f,   0.f,    0.f,    U::SatType, Sat,    true,  false },
         { "st_mix",       "Mix",           "Mix",                  0.f,   1.f,   0.5f,   0.f,    U::Percent, Sat,    true,  false },
         { "st_tone",      "Tone",          "Tone",               -1.f,   1.f,   0.f,    0.f,    U::Plain,   Sat,    false, false },
 
@@ -40,10 +42,21 @@ const std::vector<ParamDef>& paramDefs()
         { "rv_size",      "Size",          "Size",             0.f,   1.f,   0.5f,   0.f,    U::Percent, Reverb, true,  false },
         { "rv_predelay",  "Pre-delay",     "Pre-delay",         0.f, 100.f,  25.f,    0.f,    U::ms,      Reverb, false, false },
         { "rv_damp",      "Damping",       "Damping",              0.f,   1.f,   0.5f,   0.f,    U::Percent, Reverb, false, false },
+        { "rv_lowcut",    "Low cut",       "Low cut",             20.f, 1000.f, 250.f,  200.f,   U::Hz,      Reverb, false, false },
+        { "rv_highcut",   "High cut",      "High cut",          1000.f, 20000.f, 8000.f, 6000.f, U::Hz,      Reverb, false, false },
+        { "rv_mid",       "Mid",           "Mid",                -12.f,  12.f,   0.f,    0.f,    U::dB,      Reverb, false, false },
+        { "rv_mid_freq",  "Mid freq",      "Mid freq",           200.f, 5000.f, 1000.f, 1000.f,  U::Hz,      Reverb, false, false },
 
         { "sw_width",     "Width",         "Width",                0.f,   2.f,   1.1f,   0.f,    U::Percent, Stereo, true,  true  },
         { "sw_double",    "Doubler",       "Doubler",             0.f,   1.f,   0.12f,  0.f,    U::Percent, Stereo, true,  false },
         { "sw_mono",      "Mono below",    "Mono below",            20.f,  300.f, 120.f,  100.f,   U::Hz,      Stereo, false, false },
+
+        { "mf_depth",     "Depth",         "Depth",                0.f,  12.f,   4.f,    0.f,    U::Reduction, MixFit, true, true  },
+        { "mf_speed",     "Speed",         "Speed",                0.f,   1.f,   0.5f,   0.f,    U::Percent, MixFit, true,  false },
+        { "mf_mode",      "Mode",          "Mode",                 0.f,   1.f,   1.f,    0.f,    U::FitMode, MixFit, false, false },
+        { "mf_lo",        "Focus low",     "Focus low",          100.f, 2000.f, 300.f,  600.f,   U::Hz,      MixFit, false, false },
+        { "mf_hi",        "Focus high",    "Focus high",        1000.f, 12000.f, 5000.f, 4000.f, U::Hz,      MixFit, false, false },
+        { "mf_sens",      "Sensitivity",   "Sensitivity",          0.f,   1.f,   0.5f,   0.f,    U::Percent, MixFit, false, false },
     };
     return defs;
 }
@@ -67,7 +80,7 @@ const ParamDef* findDef (const juce::String& pid)
 
 juce::String onParamId (int module)
 {
-    static const char* ids[] = { "in_on", "eq_on", "ds_on", "cp_on", "st_on", "dl_on", "rv_on", "sw_on" };
+    static const char* ids[] = { "in_on", "eq_on", "ds_on", "cp_on", "st_on", "dl_on", "rv_on", "sw_on", "mf_on" };
     return ids[module];
 }
 
@@ -87,6 +100,9 @@ juce::String formatValue (const ParamDef& d, float v)
             if (juce::String (d.id) == "in_gate" && v <= -89.5f) return "Off";
             if (juce::String (d.id) == "dl_duck") return juce::String (v, 1) + " dB";   // amount of reduction, no sign
             return signedNum (v, 1) + " dB";
+        case U::Reduction: return juce::String (v, 1) + " dB";
+        case U::SatType:   return satTypeNames[juce::jlimit (0, 1, juce::roundToInt (v))];
+        case U::FitMode:   return fitModeNames[juce::jlimit (0, 1, juce::roundToInt (v))];
         case U::Hz:
             return v >= 1000.f ? juce::String (v / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
         case U::ms:      return juce::String (juce::roundToInt (v)) + " ms";
@@ -110,7 +126,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     for (auto& d : paramDefs())
     {
         NormalisableRange<float> range (d.min, d.max);
-        if (d.unit == Unit::Note)
+        if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode)
             range.interval = 1.0f;
         if (d.centre > d.min && d.centre < d.max && d.unit != Unit::dB)
             range.setSkewForCentre (d.centre);
@@ -132,6 +148,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                        NormalisableRange<float> (-12.f, 12.f), 0.f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return formatValue (outDef, v); })));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { id::bypass, 1 }, "Bypass", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id::style, 1 }, "Style",
+                                                        StringArray { "Pop", "R&B", "Hip-hop", "Rock", "Acoustic" }, 0));
     return layout;
 }
 
@@ -145,8 +163,8 @@ const ModuleText& moduleText (int module, Lang lang)
           "Two jobs before anything else. Gain staging brings the vocal to a healthy level, so every effect after it behaves the same on quiet and loud recordings. The gate silences hiss, hum and room noise in the pauses between phrases.",
           "Gain is set by the analysis, so leave it unless the vocal feels too hot or too weak. Hear noise between phrases? Raise Gate. Words getting cut off? Lower it." },
         { "EQ", "Shapes the tone of the voice.",
-          "Removes rumble and muddiness and adds clarity and air, matched to your voice.",
-          "Boomy? Raise Low cut. Hard to understand? More Presence. Dull? More Air." },
+          "Removes rumble and muddiness and adds clarity and air, matched to your voice. The graph shows the sound before and after the EQ: orange = reduced, blue = boosted.",
+          "Drag the points in the graph: sideways = frequency, up/down = level. Mix on the tile sets how strongly the whole EQ applies. Boomy? Raise Low cut. Dull? More Air." },
         { "De-esser", "Softens harsh S sounds.",
           "Turns down only the sharp S, T and SH sounds and leaves the rest of the voice untouched.",
           "Raise it if S sounds hurt your ears. Too much and the singer starts to lisp." },
@@ -154,25 +172,28 @@ const ModuleText& moduleText (int module, Lang lang)
           "Evens out loud and quiet parts so every word is heard and the vocal stays upfront.",
           "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter." },
         { "Saturation", "Adds warmth and grit.",
-          "Adds gentle harmonics like analog gear, so the voice feels warmer and denser.",
-          "A little goes a long way. Turn it up for a gritty or vintage sound." },
+          "Adds harmonics like analog gear. Tube is warm and smooth, Overdrive is gritty and aggressive.",
+          "A little goes a long way. Tube for warmth and density, Overdrive for rap, rock and edgy vocals." },
         { "Delay", "Echoes after the words.",
           "Repeats the voice in time with the song. It steps back while you sing, so words stay clear.",
           "Raise Mix for a bigger, dreamier vocal. Keep it low for rap and fast parts." },
         { "Reverb", "Puts the voice in a room.",
-          "Places the voice in a space, from a small room to a big hall.",
-          "Want it dry and upfront? Lower Mix. Ballads like more Mix and a larger Size." },
+          "Places the voice in a space, from a small room to a big hall. The reverb EQ decides which frequencies the space has.",
+          "Dry and upfront? Lower Mix. Muddy reverb? Raise its Low cut. Harsh or splashy? Lower High cut. Drag the points in the graph." },
         { "Stereo", "Makes the vocal wider.",
           "Spreads the vocal wider while keeping the low end in mono, so it stays solid on any speaker.",
           "Lead vocals sound best centered with a little width. Backing vocals can go wide." },
+        { "Mix fit", "Makes room in the beat.",
+          "Turns the beat down only where and when it clashes with your voice, so the vocal sits in the mix without being louder. Put VOCALIZER on the beat track and switch it to Link, then pick it under Source.",
+          "Frequency: only the clashing frequencies duck. Sidechain: the whole beat ducks. Vocal lost behind the instruments? Raise Depth." },
     };
     static const ModuleText cz[] = {
         { "Input", "Správná úroveň, žádný šum.",
           "Dvě věci hned na začátku. Gain staging nastaví vokál na zdravou úroveň, takže se všechny další efekty chovají stejně u tiché i hlasité nahrávky. Gate ztiší šum, hučení a zvuk místnosti v pauzách mezi frázemi.",
           "Gain nastaví analýza, takže ho měňte jen když je vokál moc hlasitý nebo slabý. Slyšíte šum mezi frázemi? Zvyšte Gate. Usekává konce slov? Snižte ho." },
         { "EQ", "Tvaruje barvu hlasu.",
-          "Odstraní dunění a zahuhlání a přidá srozumitelnost a vzduch, nastavené přesně na váš hlas.",
-          "Duní to? Zvyšte Low cut. Je špatně rozumět? Víc Presence. Zní to tupě? Víc Air." },
+          "Odstraní dunění a zahuhlání a přidá srozumitelnost a vzduch, nastavené přesně na váš hlas. Graf ukazuje zvuk před a po EQ: oranžová = ubráno, modrá = přidáno.",
+          "Body v grafu tahejte myší: do stran frekvence, nahoru a dolů úroveň. Mix na dlaždici určuje, jak silně se celý EQ uplatní. Duní to? Zvyšte Low cut. Zní to tupě? Víc Air." },
         { "De-esser", "Zjemní ostré sykavky.",
           "Ztlumí jen ostré S, C, Š a T a zbytek hlasu nechá být.",
           "Řežou vás sykavky do uší? Přidejte Amount. Když je toho moc, zpěvák začne šišlat." },
@@ -180,17 +201,20 @@ const ModuleText& moduleText (int module, Lang lang)
           "Srovná hlasité a tiché pasáže, aby bylo slyšet každé slovo a vokál zůstal vepředu.",
           "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží." },
         { "Saturation", "Přidá teplo a šťávu.",
-          "Přidá jemné harmonické jako analogová technika, takže hlas zní tepleji a hutněji.",
-          "Stačí málo. Víc Warmth pro špinavý nebo vintage zvuk." },
+          "Přidá harmonické jako analogová technika. Tube je teplý a hladký, Overdrive špinavý a agresivní.",
+          "Stačí málo. Tube pro teplo a hutnost, Overdrive pro rap, rock a ostřejší vokály." },
         { "Delay", "Ozvěny za slovy.",
           "Opakuje hlas v tempu písně. Když zpíváte, ustoupí, takže slova zůstanou čitelná.",
           "Víc Mix = větší, snovější vokál. U rapu a rychlých partů ho nechte nízko." },
         { "Reverb", "Dá hlasu prostor.",
-          "Umístí hlas do prostoru, od malé místnosti po velký sál.",
-          "Chcete suchý vokál vepředu? Uberte Mix. Balady snesou víc Mix a větší Size." },
+          "Umístí hlas do prostoru, od malé místnosti po velký sál. EQ reverbu určuje, v jakých frekvencích prostor zní.",
+          "Suchý vokál vepředu? Uberte Mix. Reverb duní? Zvyšte jeho Low cut. Syčí nebo šplouchá? Snižte High cut. Body v grafu jdou tahat." },
         { "Stereo", "Rozšíří vokál.",
           "Roztáhne vokál do šířky a basy nechá v mono, aby zněl pevně na každém reproduktoru.",
           "Hlavní vokál zní nejlépe uprostřed s trochou šířky. Doprovodné vokály můžou jít do široka." },
+        { "Mix fit", "Udělá místo v beatu.",
+          "Ztlumí beat jen tam a jen tehdy, kdy se tluče s hlasem, takže vokál sedne do mixu, aniž by musel být hlasitější. Dejte VOCALIZER na stopu s beatem, přepněte ho na Link a pak ho tady vyberte v Source.",
+          "Frequency: uhnou jen kolidující frekvence. Sidechain: uhne celý beat. Ztrácí se vokál za nástroji? Zvyšte Depth." },
     };
     return lang == Lang::CZ ? cz[module] : en[module];
 }
@@ -251,6 +275,27 @@ juce::String tr (const char* key, Lang lang)
         { "open", "open", "otevřený" },
         { "closed", "closed", "zavřený" },
         { "inLevel", "Input level", "Vstupní úroveň" },
+        { "style", "Style", "Styl" },
+        { "reverbEq", "Reverb EQ \xe2\x80\x94 drag the points", "EQ reverbu \xe2\x80\x94 body jdou tahat" },
+        { "styleTip", "Target sound the automatic setup aims for", "Cílový zvuk, ke kterému míří automatické nastavení" },
+        { "source", "Source", "Source" },
+        { "noLink", "No beat track linked", "Žádná stopa s beatem" },
+        { "fitHowTo", "Put VOCALIZER on your beat track and click \"Use as Link\" there. It will appear here.",
+                      "Dejte VOCALIZER na stopu s beatem a tam klikněte na \"Použít jako Link\". Pak se objeví tady." },
+        { "fitReceiving", "Making room in", "Dělá místo v" },
+        { "fitNoSignal", "Linked track is not playing", "Propojená stopa nehraje" },
+        { "beatDucked", "Beat turned down", "Ztlumení beatu" },
+        { "vocalBands", "Vocal", "Vokál" },
+        { "useAsLink", "Use as Link (beat track)", "Použít jako Link (stopa s beatem)" },
+        { "linkTitle", "VOCALIZER Link", "VOCALIZER Link" },
+        { "linkBody", "This track makes room for the vocal. Choose it in the vocal's VOCALIZER under Mix fit \xe2\x86\x92 Source. All settings live in the vocal's plugin.",
+                      "Tahle stopa dělá místo vokálu. Vyberte ji ve VOCALIZERU na vokálu v Mix fit \xe2\x86\x92 Source. Všechna nastavení jsou v pluginu na vokálu." },
+        { "linkName", "Name shown in the vocal plugin", "Název, který uvidí plugin na vokálu" },
+        { "linkWaiting", "Waiting for a vocal \xe2\x80\x94 select this track in the vocal's Mix fit", "Čekám na vokál \xe2\x80\x94 vyberte tuto stopu v Mix fit na vokálu" },
+        { "linkActive", "Vocal connected \xe2\x80\x94 making room", "Vokál připojený \xe2\x80\x94 dělám místo" },
+        { "switchToVocal", "Switch back to vocal mode", "Přepnout zpět na vokál" },
+        { "linkInProcess", "Works when both tracks run in the same DAW process (default in Ableton Live and FL Studio).",
+                           "Funguje, když obě stopy běží ve stejném procesu DAW (výchozí stav v Abletonu i FL Studiu)." },
         { "specPre", "Before EQ", "Před EQ" },
         { "specPost", "After EQ", "Po EQ" },
         { "eqCurve", "EQ curve", "Křivka EQ" },

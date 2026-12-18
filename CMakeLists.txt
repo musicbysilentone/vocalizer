@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VOCALIZER VERSION 1.0.1 LANGUAGES C CXX)
+project(VOCALIZER VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,7 @@ endif()
 # Windows: link the runtime statically so users don't need extra installers
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/utf-8)   # source files are UTF-8 (Czech texts)
 endif()
 
 # Use a local JUCE checkout if given (-DJUCE_DIR=...), otherwise download it.

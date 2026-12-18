@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include "Params.h"
+#include "Link.h"
 
 // All signal processing of the vocal chain. Everything here runs on the audio thread:
 // no allocation outside prepare(), no locks.
@@ -188,14 +189,16 @@ struct AudioTap
 // ------------------------------------------------------------------------------------------------
 struct Settings
 {
-    bool on[8] {};
+    bool on[NumModules] {};
     float inGain = 0, gate = -80, gateRel = 80;
-    float lowCut = 80, pres = 0, presFreq = 3200, air = 0, mud = 0, mudFreq = 320;
+    float eqMix = 1, lowCut = 80, pres = 0, presFreq = 3200, air = 0, mud = 0, mudFreq = 320;
     float dsAmount = 0.4f, dsFreq = 6500;
     float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0;
-    float stDrive = 0.2f, stMix = 0.5f, stTone = 0;
+    float stDrive = 0.2f, stMix = 0.5f, stTone = 0, stType = 0;
     float dlMix = 0.1f, dlTime = 1, dlFb = 0.25f, dlDuck = 6, dlTone = 4000;
     float rvMix = 0.12f, rvSize = 0.5f, rvPredelay = 25, rvDamp = 0.5f;
+    float rvLowcut = 250, rvHighcut = 8000, rvMid = 0, rvMidFreq = 1000;
+    float mfDepth = 4, mfSpeed = 0.5f, mfMode = 1, mfLo = 300, mfHi = 5000, mfSens = 0.5f;
     float swWidth = 1.1f, swDouble = 0.12f, swMono = 120;
     float outGain = 0;
     double bpm = 120;
@@ -237,8 +240,11 @@ public:
     void reset()
     {
         for (auto& f : hp) for (auto& b : f) b.reset();
-        for (auto* arr : { &mudF, &presF, &airF, &dsSplit, &stTone, &dlToneF, &rvHp, &monoHp })
+        for (auto* arr : { &mudF, &presF, &airF, &dsSplit, &stTone, &dlToneF, &rvHp, &monoHp, &rvLc, &rvHc, &rvMidF, &odEmph, &odDeemph })
             for (auto& b : *arr) b.reset();
+        for (auto& b : fitBp) b.reset();
+        for (auto& e : fitEnv) e.reset();
+        fitEnvAll.reset();
         dsDetect.reset();
         envGate.reset(); envDs.reset(); envComp.reset(); envDuck.reset();
         for (auto& d : delayL) d.reset();
@@ -361,17 +367,42 @@ public:
             auto up = oversampler->processSamplesUp (block);
             if (s.on[4] && s.stMix > 0.001f && s.stDrive > 0.001f)
             {
-                const float drive = 1.0f + s.stDrive * s.stDrive * 14.0f;
-                const float bias = 0.08f * s.stDrive; // a touch of even harmonics, tape-like
-                const float biasOut = std::tanh (drive * bias) / drive;
                 const float mix = s.stMix;
-                for (size_t c = 0; c < up.getNumChannels(); ++c)
+                const bool overdrive = s.stType > 0.5f;
+                if (! overdrive)
                 {
-                    auto* x = up.getChannelPointer (c);
-                    for (size_t i = 0; i < up.getNumSamples(); ++i)
+                    // TUBE: smooth, asymmetric curve -> mostly even harmonics, warm and dense
+                    const float drive = 1.0f + s.stDrive * s.stDrive * 14.0f;
+                    const float bias = 0.15f * s.stDrive;
+                    const float biasOut = std::tanh (drive * bias) / drive;
+                    for (size_t c = 0; c < up.getNumChannels(); ++c)
                     {
-                        const float wet = stTone[c].process (std::tanh (drive * (x[i] + bias)) / drive - biasOut);
-                        x[i] += mix * (wet - x[i]);
+                        auto* x = up.getChannelPointer (c);
+                        for (size_t i = 0; i < up.getNumSamples(); ++i)
+                        {
+                            const float u = x[i] + bias;
+                            const float shaped = u >= 0 ? std::tanh (drive * u) : std::tanh (drive * u * 0.75f) / 0.75f;
+                            const float wet = stTone[c].process (shaped / drive - biasOut);
+                            x[i] += mix * (wet - x[i]);
+                        }
+                    }
+                }
+                else
+                {
+                    // OVERDRIVE: mid-forward, harder symmetric clipping -> odd harmonics, gritty
+                    const float drive = 1.0f + s.stDrive * s.stDrive * 30.0f;
+                    for (size_t c = 0; c < up.getNumChannels(); ++c)
+                    {
+                        auto* x = up.getChannelPointer (c);
+                        for (size_t i = 0; i < up.getNumSamples(); ++i)
+                        {
+                            const float e = odEmph[c].process (x[i]);            // push the 1-2 kHz area into the clipper
+                            float u = drive * e;
+                            u = std::abs (u) < 1.0f ? u - u * u * u / 3.0f : (u > 0 ? 2.0f / 3.0f : -2.0f / 3.0f);
+                            const float y = odDeemph[c].process (1.5f * u / drive); // take the emphasis back out
+                            const float wet = stTone[c].process (y);
+                            x[i] += mix * (wet - x[i]);
+                        }
                     }
                 }
             }
@@ -398,6 +429,10 @@ public:
                 L[i] = m + side; R[i] = m - side;
             }
         }
+
+        // Mix fit: measure the dry vocal per band (sent to the linked beat track)
+        if (s.on[MixFit])
+            fitAnalyse (L, R, n);
 
         // ---------------- 7 + 8. DELAY and REVERB as parallel sends ----------------
         const bool doDelay = s.on[5] && s.dlMix > 0.001f;
@@ -451,6 +486,13 @@ public:
                 }
                 juce::dsp::AudioBlock<float> rb (rvBuf.getArrayOfWritePointers(), 2, (size_t) n);
                 reverb.process (juce::dsp::ProcessContextReplacing<float> (rb));
+                // reverb EQ: which frequencies the space has
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto* r = rvBuf.getWritePointer (c);
+                    for (int i = 0; i < n; ++i)
+                        r[i] = rvMidF[c].process (rvHc[c].process (rvLc[c].process (r[i])));
+                }
             }
 
             const float dm = doDelay ? s.dlMix : 0.0f, rm = doReverb ? s.rvMix * 0.7f : 0.0f;
@@ -488,13 +530,18 @@ private:
         {
             hp[c][0].highpass (sr, s.lowCut, 0.54);
             hp[c][1].highpass (sr, s.lowCut, 1.31); // 4th-order Butterworth
-            mudF[c].peak (sr, s.mudFreq, 1.0, s.mud);
-            presF[c].peak (sr, s.presFreq, 0.9, s.pres);
-            airF[c].highShelf (sr, 10000.0, s.air);
+            mudF[c].peak (sr, s.mudFreq, 1.0, s.mud * s.eqMix);
+            presF[c].peak (sr, s.presFreq, 0.9, s.pres * s.eqMix);
+            airF[c].highShelf (sr, 10000.0, s.air * s.eqMix);
+            rvLc[c].highpass (sr, s.rvLowcut, 0.7071);
+            rvHc[c].lowpass (sr, s.rvHighcut, 0.7071);
+            rvMidF[c].peak (sr, s.rvMidFreq, 0.8, s.rvMid);
+            odEmph[c].peak (sr * 2.0, 1500.0, 0.7, 9.0);
+            odDeemph[c].peak (sr * 2.0, 1500.0, 0.7, -9.0);
             dsSplit[c].highpass (sr, s.dsFreq * 0.7, 0.7071);
             stTone[c].highShelf (sr * 2.0, 3000.0, s.stTone * 6.0); // runs at the oversampled rate
             dlToneF[c].lowpass (sr, s.dlTone, 0.7071);
-            rvHp[c].highpass (sr, 220.0, 0.7071);
+            rvHp[c].highpass (sr, 80.0, 0.7071);
         }
         monoHp[0].highpass (sr, s.swMono, 0.7071);
         monoHp[1].highpass (sr, s.swMono, 0.7071);
@@ -511,6 +558,30 @@ private:
     float compGainDb = 0;
 
     Biquad hp[2][2], mudF[2], presF[2], airF[2], dsSplit[2], stTone[2], dlToneF[2], rvHp[2], monoHp[2];
+    Biquad rvLc[2], rvHc[2], rvMidF[2], odEmph[2], odDeemph[2];
+    Biquad fitBp[link::numBands];
+    Envelope fitEnv[link::numBands], fitEnvAll;
+
+    void fitAnalyse (const float* L, const float* R, int n)
+    {
+        for (int b = 0; b < link::numBands; ++b) { fitBp[b].bandpass (sr, link::bandCentres[b], 1.2); fitEnv[b].setTimes (sr, 5.0f, 120.0f); }
+        fitEnvAll.setTimes (sr, 5.0f, 120.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float m = 0.5f * (L[i] + R[i]);
+            fitEnvAll.process (m);
+            for (int b = 0; b < link::numBands; ++b)
+                fitEnv[b].process (fitBp[b].process (m));
+        }
+        for (int b = 0; b < link::numBands; ++b)
+            fitBandDb[(size_t) b].store (gainToDb (fitEnv[b].y));
+        fitLevelDb.store (gainToDb (fitEnvAll.y));
+    }
+
+public:
+    std::array<std::atomic<float>, link::numBands> fitBandDb {};
+    std::atomic<float> fitLevelDb { -100.0f };
+private:
     Biquad dsDetect;
 
     DelayLine delayL[2], predelay[2], dbl[2];
@@ -519,5 +590,112 @@ private:
     juce::dsp::Reverb reverb;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     juce::AudioBuffer<float> dryBuf, dlBuf, rvBuf;
+};
+
+// ------------------------------------------------------------------------------------------------
+// Mix fit on the beat track (VOCALIZER in Link mode): ducks the beat where the vocal needs room.
+// ------------------------------------------------------------------------------------------------
+struct FitInput
+{
+    bool active = false;
+    int mode = 1;                               // 0 sidechain (whole beat), 1 frequency
+    float vocalBandDb[link::numBands] {};
+    float vocalLevelDb = -100;
+    float depth = 4, speed = 0.5f, lo = 300, hi = 5000, sens = 0.5f;
+};
+
+class FitProcessor
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate;
+        for (int b = 0; b < link::numBands; ++b)
+        {
+            detect[b].bandpass (sr, link::bandCentres[b], 1.2);
+            detect[b].reset();
+            env[b].setTimes (sr, 5.0f, 120.0f); env[b].reset();
+            red[b] = 0;
+            for (int c = 0; c < 2; ++c) { eq[c][b].reset(); eq[c][b].peak (sr, link::bandCentres[b], 1.4, 0.0); }
+        }
+        broad = 0;
+    }
+
+    float reductionDb[link::numBands] {};
+    float beatBandDb[link::numBands] {};
+    float broadbandDb = 0;
+
+    void process (juce::AudioBuffer<float>& buffer, const FitInput& in)
+    {
+        const int n = buffer.getNumSamples();
+        auto* L = buffer.getWritePointer (0);
+        auto* R = buffer.getWritePointer (1);
+        const float atkMs = juce::jmap (in.speed, 30.0f, 3.0f), relMs = juce::jmap (in.speed, 400.0f, 80.0f);
+        const float vocalThr = -50.0f + 25.0f * (1.0f - in.sens);     // vocal band level that counts as "singing"
+        constexpr int sub = 32;
+
+        for (int start = 0; start < n; start += sub)
+        {
+            const int len = std::min (sub, n - start);
+            const float dt = (float) len / (float) sr * 1000.0f;
+            // 1) beat level per band
+            for (int i = start; i < start + len; ++i)
+            {
+                const float m = 0.5f * (L[i] + R[i]);
+                for (int b = 0; b < link::numBands; ++b) env[b].process (detect[b].process (m));
+            }
+            // 2) target reduction per band
+            float target[link::numBands] {};
+            float bandWeightSum = 0, broadTarget = 0;
+            for (int b = 0; b < link::numBands; ++b)
+            {
+                beatBandDb[b] = gainToDb (env[b].y);
+                if (! in.active) continue;
+                const float f = link::bandCentres[b];
+                // soft edges of the focus range (half an octave)
+                const float inRange = juce::jlimit (0.0f, 1.0f, std::min ((float) std::log2 (f / in.lo) * 2.0f + 1.0f,
+                                                                          (float) std::log2 (in.hi / f) * 2.0f + 1.0f));
+                const float act = juce::jlimit (0.0f, 1.0f, (in.vocalBandDb[b] - vocalThr) / 12.0f);
+                // the beat must actually have energy there; levels are pre-fader, so stay generous
+                const float mask = juce::jlimit (0.3f, 1.0f, (beatBandDb[b] - in.vocalBandDb[b] + 24.0f) / 12.0f)
+                                 * juce::jlimit (0.0f, 1.0f, (beatBandDb[b] + 80.0f) / 20.0f);
+                target[b] = in.depth * inRange * act * mask;
+                bandWeightSum += inRange;
+            }
+            if (in.active && in.mode == 0)
+                broadTarget = in.depth * juce::jlimit (0.0f, 1.0f, (in.vocalLevelDb - (vocalThr + 6.0f)) / 12.0f);
+
+            // 3) smooth (attack / release) and apply
+            auto smooth = [&] (float& cur, float tgt)
+            {
+                const float ms = tgt > cur ? atkMs : relMs;
+                cur += (tgt - cur) * (1.0f - std::exp (-dt / ms));
+            };
+            const bool freqMode = in.mode != 0;
+            for (int b = 0; b < link::numBands; ++b)
+            {
+                smooth (red[b], freqMode ? target[b] : 0.0f);
+                reductionDb[b] = red[b];
+                for (int c = 0; c < 2; ++c) eq[c][b].peak (sr, link::bandCentres[b], 1.4, -red[b]);
+            }
+            smooth (broad, freqMode ? 0.0f : broadTarget);
+            broadbandDb = broad;
+            const float g = dbToGain (-broad);
+            for (int i = start; i < start + len; ++i)
+            {
+                float l = L[i], r = R[i];
+                for (int b = 0; b < link::numBands; ++b) { l = eq[0][b].process (l); r = eq[1][b].process (r); }
+                L[i] = l * g; R[i] = r * g;
+            }
+            juce::ignoreUnused (bandWeightSum);
+        }
+    }
+
+private:
+    double sr = 44100;
+    Biquad detect[link::numBands], eq[2][link::numBands];
+    Envelope env[link::numBands];
+    float red[link::numBands] {};
+    float broad = 0;
 };
 } // namespace nv::dsp

@@ -134,8 +134,12 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
     }
 
     // presence / air relative to the mid range of a balanced vocal
-    const float presDiff = bandDb (spec, 2000, 5000) - ref + 4.0f;
-    const float airDiff = bandDb (spec, 10000, 15000) - ref + 18.0f;
+    r.relMud = bandDb (spec, 200, 500) - ref;
+    r.relPres = bandDb (spec, 2000, 5000) - ref;
+    r.relAir = bandDb (spec, 10000, 15000) - ref;
+    r.hasAir = sr > 32000;
+    const float presDiff = r.relPres + 4.0f;
+    const float airDiff = r.relAir + 18.0f;
 
     // ---- sibilance: look at the most sibilant 15 % of frames ----
     std::vector<std::pair<float, const Frame*>> sibRank;
@@ -186,12 +190,12 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
 }
 
 // ---- persistence ----
-static const char* fieldNames[] = { "levelDb", "noiseDb", "levelLufs", "noiseLufs", "dynRangeDb", "mudFreq", "mudExcessDb", "sibFreq", "lowFreq",
+static const char* fieldNames[] = { "relMud", "relPres", "relAir", "levelDb", "noiseDb", "levelLufs", "noiseLufs", "dynRangeDb", "mudFreq", "mudExcessDb", "sibFreq", "lowFreq",
                                     "inGain", "gate", "lowCut", "mud", "pres", "presFreq", "air", "dsAmount", "dsFreq", "cpAmount" };
 
 static std::vector<float*> fields (AnalysisResult& r)
 {
-    return { &r.levelDb, &r.noiseDb, &r.levelLufs, &r.noiseLufs, &r.dynRangeDb, &r.mudFreq, &r.mudExcessDb, &r.sibFreq, &r.lowFreq,
+    return { &r.relMud, &r.relPres, &r.relAir, &r.levelDb, &r.noiseDb, &r.levelLufs, &r.noiseLufs, &r.dynRangeDb, &r.mudFreq, &r.mudExcessDb, &r.sibFreq, &r.lowFreq,
              &r.inGain, &r.gate, &r.lowCut, &r.mud, &r.pres, &r.presFreq, &r.air, &r.dsAmount, &r.dsFreq, &r.cpAmount };
 }
 
@@ -199,6 +203,7 @@ juce::ValueTree AnalysisResult::toTree() const
 {
     juce::ValueTree t ("Analysis");
     t.setProperty ("valid", valid, nullptr);
+    t.setProperty ("hasAir", hasAir, nullptr);
     auto copy = *this;
     auto f = fields (copy);
     for (size_t i = 0; i < f.size(); ++i) t.setProperty (fieldNames[i], *f[i], nullptr);
@@ -213,6 +218,13 @@ AnalysisResult AnalysisResult::fromTree (const juce::ValueTree& t)
     auto f = fields (r);
     for (size_t i = 0; i < f.size(); ++i)
         if (t.hasProperty (fieldNames[i])) *f[i] = (float) t.getProperty (fieldNames[i]);
+    r.hasAir = t.getProperty ("hasAir", true);
+    if (! t.hasProperty ("relMud"))
+    {   // project saved by 1.0: derive the tonal balance from the old suggestions
+        r.relMud = 3.0f + r.mudExcessDb;
+        r.relPres = -4.0f - r.pres / 0.6f;
+        r.relAir = -18.0f - r.air / 0.5f;
+    }
     return r;
 }
 }

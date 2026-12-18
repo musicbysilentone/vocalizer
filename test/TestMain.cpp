@@ -210,6 +210,123 @@ int main (int argc, char** argv)
     CHECK (q.getAnalysis().valid, "analysis restored");
     CHECK (q.getLang() == nv::Lang::CZ, "language restored");
 
+    // ---- saturation types and reverb EQ stay stable ----
+    for (float type : { 0.0f, 1.0f })
+    {
+        VocalizerProcessor sp;
+        sp.setPlayConfigDetails (2, 2, sr, 512);
+        sp.prepareToPlay (sr, 512);
+        auto setP = [&] (const char* id, float v) { auto* prm = sp.apvts.getParameter (id); prm->setValueNotifyingHost (prm->convertTo0to1 (v)); };
+        setP ("st_type", type); setP ("st_drive", 1.0f); setP ("st_mix", 1.0f);
+        setP ("rv_mix", 0.6f); setP ("rv_lowcut", 900.0f); setP ("rv_highcut", 1500.0f); setP ("rv_mid", 12.0f);
+        auto out = runThrough (sp, makeVocal (sr, 6.0, -12.0f), 512);
+        CHECK (allFinite (out) && out.getMagnitude (0, out.getNumSamples()) < 2.0f,
+               String ("saturation ") + nv::satTypeNames[(int) type] + " at full drive + extreme reverb EQ stays stable");
+    }
+
+    // ---- EQ Mix: 0 % = flat EQ ----
+    {
+        VocalizerProcessor a, b;
+        for (auto* q : { &a, &b }) { q->setPlayConfigDetails (2, 2, sr, 512); q->prepareToPlay (sr, 512); }
+        for (auto* q : { &a, &b })
+            for (auto* id : { "eq_pres", "eq_air", "eq_mud" })
+                q->apvts.getParameter (id)->setValueNotifyingHost (1.0f);
+        b.apvts.getParameter ("eq_mix")->setValueNotifyingHost (0.0f);
+        const auto in = makeVocal (sr, 3.0, -24.0f);
+        CHECK (rmsDb (runThrough (a, in, 512)) > rmsDb (runThrough (b, in, 512)) + 1.0f, "EQ Mix 0 % removes the EQ boosts");
+    }
+
+    // ---- style changes the automatic setup ----
+    {
+        for (int m = 0; m < nv::NumModules; ++m) p.resetModuleToAuto (m);   // edited modules are kept by design
+        auto styleParam = p.apvts.getParameter (nv::id::style);
+        styleParam->setValueNotifyingHost (styleParam->convertTo0to1 (2.0f));   // Hip-hop
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        const float hipType = p.apvts.getRawParameterValue ("st_type")->load();
+        const float hipRv = p.apvts.getRawParameterValue ("rv_mix")->load();
+        styleParam->setValueNotifyingHost (styleParam->convertTo0to1 (4.0f));   // Acoustic
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        CHECK (hipType > 0.5f && p.apvts.getRawParameterValue ("st_type")->load() < 0.5f, "style picks the saturation type (Hip-hop: Overdrive, Acoustic: Tube)");
+        CHECK (p.apvts.getRawParameterValue ("rv_mix")->load() > hipRv, "Acoustic gets more reverb than Hip-hop");
+        styleParam->setValueNotifyingHost (styleParam->convertTo0to1 (0.0f));
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+    }
+
+    // ---- Mix fit: a vocal instance makes room in a beat instance (same process) ----
+    auto makeBeat = [&] (double seconds)
+    {
+        AudioBuffer<float> b (2, (int) (sr * seconds));
+        Random rnd (3);
+        nv::dsp::Biquad lp[2];
+        for (auto& f : lp) f.lowpass (sr, 6000, 0.7);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double t = i / sr;
+            float v = 0.05f * (rnd.nextFloat() * 2 - 1) + 0.08f * (float) std::sin (2 * MathConstants<double>::pi * 55 * t)
+                    + 0.04f * (float) std::sin (2 * MathConstants<double>::pi * 660 * t) + 0.03f * (float) std::sin (2 * MathConstants<double>::pi * 1300 * t);
+            b.setSample (0, i, lp[0].process (v)); b.setSample (1, i, lp[1].process (v));
+        }
+        return b;
+    };
+    auto runPair = [&] (VocalizerProcessor& voc, VocalizerProcessor& beat, AudioBuffer<float> v, AudioBuffer<float> bt)
+    {
+        MidiBuffer midi;
+        for (int pos = 0; pos + 512 <= v.getNumSamples(); pos += 512)
+        {
+            AudioBuffer<float> vv (v.getArrayOfWritePointers(), 2, pos, 512);
+            AudioBuffer<float> bb (bt.getArrayOfWritePointers(), 2, pos, 512);
+            voc.processBlock (vv, midi);
+            beat.processBlock (bb, midi);
+        }
+        return bt;
+    };
+    auto bandRmsDb = [&] (const AudioBuffer<float>& b, double f1, double f2, int from)
+    {
+        nv::dsp::Biquad hp, lp; hp.highpass (sr, f1, 0.7); lp.lowpass (sr, f2, 0.7);
+        double s2 = 0; int cnt = 0;
+        for (int i = from; i < b.getNumSamples(); ++i) { const float x = lp.process (hp.process (b.getSample (0, i))); if (i > from + 4800) { s2 += x * x; ++cnt; } }
+        return 10.0f * (float) std::log10 (s2 / std::max (1, cnt) + 1e-20);
+    };
+    {
+        VocalizerProcessor voc, beat;
+        for (auto* q : { &voc, &beat }) { q->setPlayConfigDetails (2, 2, sr, 512); q->prepareToPlay (sr, 512); }
+        beat.setLinkMode (true);
+        beat.setLinkName ("Beat bus");
+        int linkId = 0;
+        for (auto& l : voc.availableLinks()) if (l.name == "Beat bus") linkId = l.id;
+        CHECK (linkId > 0, "beat instance in Link mode shows up in the vocal's Source list");
+        voc.selectLinkTarget (linkId);
+
+        auto vocal = makeVocal (sr, 2.0, -14.0f);          // 0 .. 2 s: singing
+        auto beatIn = makeBeat (2.0);
+        // reference: same beat with Mix fit off
+        voc.apvts.getParameter ("mf_on")->setValueNotifyingHost (0.0f);
+        auto ref = runPair (voc, beat, vocal, beatIn);
+        voc.apvts.getParameter ("mf_on")->setValueNotifyingHost (1.0f);
+        auto ducked = runPair (voc, beat, vocal, beatIn);
+        const float refMid = bandRmsDb (ref, 400, 3000, 0), duckMid = bandRmsDb (ducked, 400, 3000, 0);
+        const float refLow = bandRmsDb (ref, 30, 90, 0), duckLow = bandRmsDb (ducked, 30, 90, 0);
+        std::cout << "      frequency mode: beat 400-3000 Hz " << refMid << " -> " << duckMid << " dB, 30-90 Hz " << refLow << " -> " << duckLow << " dB\n";
+        CHECK (duckMid < refMid - 1.0f, "Mix fit (Frequency) turns the beat down where the vocal sings");
+        CHECK (std::abs (duckLow - refLow) < 0.5f, "Mix fit (Frequency) leaves the beat's low end alone");
+
+        auto modeP = voc.apvts.getParameter ("mf_mode");
+        modeP->setValueNotifyingHost (modeP->convertTo0to1 (0.0f));        // Sidechain
+        auto side = runPair (voc, beat, vocal, beatIn);
+        const float sideLow = bandRmsDb (side, 30, 90, 0);
+        std::cout << "      sidechain mode: beat 30-90 Hz " << refLow << " -> " << sideLow << " dB\n";
+        CHECK (sideLow < refLow - 1.0f, "Mix fit (Sidechain) turns the whole beat down");
+        modeP->setValueNotifyingHost (modeP->convertTo0to1 (1.0f));
+
+        // state: link mode and target survive save/load
+        MemoryBlock st;
+        beat.getStateInformation (st);
+        VocalizerProcessor beat2;
+        beat2.setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (beat2.isLinkMode() && beat2.getLinkName() == "Beat bus", "Link mode and name restored");
+        CHECK (allFinite (ducked) && allFinite (side), "Mix fit output finite");
+    }
+
     // ---- UI snapshots ----
     if (Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr)
     {
@@ -234,6 +351,35 @@ int main (int argc, char** argv)
         shot ("ui_cz_help_input_lufs", 1200, [&] { ui (1, true, false, 0, 1); });
         shot ("ui_en_advanced_comp", 1200, [&] { ui (0, false, true, 3, 0); });
         shot ("ui_cz_small_window", 720, [&] { ui (1, false, false, 1, 1); });
+        shot ("ui_cz_sat_adv", 1200, [&] { ui (1, false, true, 4, 0); });
+        shot ("ui_cz_reverb", 1200, [&] { ui (1, false, false, 6, 0); });
+        shot ("ui_cz_mixfit_nolink", 1200, [&] { ui (1, false, false, 8, 0); });
+
+        // Mix fit with a live link
+        {
+            VocalizerProcessor beat;
+            beat.setPlayConfigDetails (2, 2, sr, 512);
+            beat.prepareToPlay (sr, 512);
+            beat.setLinkMode (true);
+            beat.setLinkName ("Beat bus");
+            for (auto& l : p.availableLinks()) if (l.name == "Beat bus") p.selectLinkTarget (l.id);
+            ui (1, false, false, 8, 0);
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditorIfNeeded());
+            ed->setSize (1200, 760);
+            std::unique_ptr<AudioProcessorEditor> bed (beat.createEditorIfNeeded());
+            bed->setSize (1200, 760);
+            for (int k = 0; k < 8; ++k)
+            {
+                runPair (p, beat, makeVocal (sr, 0.25, -14.0f), makeBeat (0.25));
+                MessageManager::getInstance()->runDispatchLoopUntil (40);
+            }
+            snapshot (*ed, outDir.getChildFile ("ui_cz_mixfit_linked.png"));
+            snapshot (*bed, outDir.getChildFile ("ui_cz_link_view.png"));
+            p.editorBeingDeleted (ed.get());
+            beat.editorBeingDeleted (bed.get());
+            ed.reset(); bed.reset();
+            p.selectLinkTarget (0);
+        }
 
         VocalizerProcessor fresh;
         fresh.uiState.setProperty ("lang", 1, nullptr);

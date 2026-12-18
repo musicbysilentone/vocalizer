@@ -33,6 +33,10 @@ Pak v DAW spusťte nové prohledání pluginů.
 - **Auto amount a Character** (Natural / Warm / Bright / Airy) – jedním ovladačem změníte celý mix; ruční úpravy zůstanou.
 - **Simple / Advanced** – 1–3 posuvníky na modul, nebo všechny parametry.
 - **Nápověda** ke každému modulu – co dělá a kdy na něj sáhnout.
+- **Styl** (Pop, R&B, Hip-hop, Rock, Acoustic) – automatika míří na profesionální zvuk žánru.
+- **Mix fit** – beat uhne vokálu jen tam, kde se s ním tluče (druhý VOCALIZER na beatu v režimu Link).
+- **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat.
+- **Saturace Tube / Overdrive**, **EQ reverbu** s grafem.
 - **CZ / EN** rozhraní, **dBFS / LUFS** měření (EBU R128), zvětšovatelné okno.
 
 ## Dokumentace
@@ -41,9 +45,11 @@ Pak v DAW spusťte nové prohledání pluginů.
 - 📖 [User manual (English)](docs/MANUAL_EN.md)
 - 📝 [Changelog](CHANGELOG.md)
 
-| Analýza | Nápověda + LUFS | Advanced |
+| Analýza | Mix fit | Reverb EQ |
 |---|---|---|
-| ![](docs/images/analysis-cs.png) | ![](docs/images/help-lufs-cs.png) | ![](docs/images/advanced-en.png) |
+| ![](docs/images/analysis-cs.png) | ![](docs/images/mixfit-cs.png) | ![](docs/images/reverb-cs.png) |
+| **Link (beat)** | **Nápověda + LUFS** | **Advanced** |
+| ![](docs/images/link-cs.png) | ![](docs/images/help-lufs-cs.png) | ![](docs/images/advanced-en.png) |
 
 ## Sestavení ze zdrojového kódu
 
@@ -71,7 +77,8 @@ xvfb-run build/VocalizerTests_artefacts/Release/VocalizerTests out/
 
 | Soubor | Obsah |
 |---|---|
-| `Source/DSP.h` | Zpracování zvuku – všechny moduly, LUFS měřák |
+| `Source/DSP.h` | Zpracování zvuku – všechny moduly, LUFS měřák, Mix fit |
+| `Source/Link.h` | Propojení vokálu a beatu pro Mix fit (sdílené v rámci procesu DAW) |
 | `Source/Analyzer.cpp` | Analýza 30s úryvku a návrh nastavení |
 | `Source/Params.cpp` | Parametry a všechny texty CZ / EN |
 | `Source/PluginProcessor.cpp` | Plugin: zpracování, analýza, auto nastavení, ukládání stavu |

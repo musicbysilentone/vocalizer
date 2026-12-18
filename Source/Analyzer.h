@@ -19,6 +19,9 @@ struct AnalysisResult
     float mudExcessDb = 0;    // how much louder the mud area is than a balanced vocal
     float sibFreq = 6500;     // sibilance peak, Hz
     float lowFreq = 100;      // lowest useful frequency of the voice, Hz
+    // tonal balance relative to the 500 Hz - 2 kHz band, dB (the style targets are compared with these)
+    float relMud = 3.0f, relPres = -4.0f, relAir = -18.0f;
+    bool hasAir = true;       // false at low sample rates
 
     // suggested settings (before Auto amount / Character are applied)
     float inGain = 0, gate = -80;

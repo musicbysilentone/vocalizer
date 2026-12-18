@@ -5,9 +5,9 @@ namespace nv
 {
     enum class Lang { EN = 0, CZ = 1 };
 
-    enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, NumModules };
+    enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, MixFit, NumModules };
 
-    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain };
+    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction };
 
     struct ParamDef
     {
@@ -38,9 +38,14 @@ namespace nv
         inline constexpr const char* character  = "character";
         inline constexpr const char* outGain    = "out_gain";
         inline constexpr const char* bypass     = "bypass";
+        inline constexpr const char* style      = "style";
     }
 
     inline constexpr int numCharacters = 4; // Natural, Warm, Bright, Airy
+    inline constexpr int numStyles = 5;     // Pop, R&B, Hip-hop, Rock, Acoustic
+    inline constexpr const char* styleNames[] = { "Pop", "R&B", "Hip-hop", "Rock", "Acoustic" };
+    inline constexpr const char* satTypeNames[] = { "Tube", "Overdrive" };
+    inline constexpr const char* fitModeNames[] = { "Sidechain", "Frequency" };
     inline constexpr float delayBeats[] = { 1.0f, 0.75f, 0.5f, 0.25f, 1.5f, 2.0f };
     inline constexpr const char* delayNames[] = { "1/4", "1/8 D", "1/8", "1/16", "1/4 D", "1/2" };
 

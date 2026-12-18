@@ -32,6 +32,8 @@ public:
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
 
+    void updateTrackProperties (const TrackProperties& properties) override;
+
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter (nv::id::bypass); }
@@ -59,6 +61,20 @@ public:
     juce::ValueTree uiState { "UI" };   // lang, advanced, help, selected, skipped
     nv::Lang getLang() const { return (int) uiState.getProperty ("lang", 0) == 1 ? nv::Lang::CZ : nv::Lang::EN; }
     bool needsAnalysisPage() const { return ! analysis.valid && ! (bool) uiState.getProperty ("skipped", false); }
+
+    // ---------- Mix fit link (message thread) ----------
+    bool isLinkMode() const { return linkMode.load(); }
+    void setLinkMode (bool shouldBeLink);
+    juce::String getLinkName() const { return linkName; }
+    void setLinkName (const juce::String& name);       // user-chosen name of this Link (beat) instance
+    std::vector<nv::link::Info> availableLinks() const { return nv::link::Registry::get().list(); }
+    void selectLinkTarget (int linkId);                  // vocal side: which beat track to make room in (0 = none)
+    int getLinkTargetId() const { return targetLinkId.load(); }
+    juce::String getLinkTargetName() const { return targetLinkName; }
+    void refreshLinkTarget();                            // re-resolve the target slot (call periodically)
+    int getLinkTargetSlot() const { return targetSlot.load(); }
+    int getOwnSlot() const { return ownSlot; }
+    juce::String getTrackName() const { return trackName; }
 
     // ---------- meters ----------
     std::atomic<float> inPeak { 0 }, outPeak { 0 };
@@ -93,7 +109,17 @@ private:
     } analysisThread { *this };
 
     nv::AnalysisResult analysis, pendingResult;
+
+    // Mix fit / link
+    const int instanceId = nv::link::Registry::get().newInstanceId();
+    std::atomic<bool> linkMode { false };
+    int ownSlot = -1;                       // slot claimed in Link mode
+    std::atomic<int> targetLinkId { 0 }, targetSlot { -1 };
+    juce::String targetLinkName, linkName, trackName;
+    bool linkNameSetByUser = false;
+    nv::dsp::FitProcessor fitProc;
     std::map<juce::String, float> autoValues;
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (VocalizerProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalizerProcessor)
 };

@@ -44,6 +44,19 @@ public:
         setColour (juce::TooltipWindow::textColourId, col::text);
         setColour (juce::TooltipWindow::outlineColourId, col::border);
         setColour (juce::Slider::rotarySliderFillColourId, col::accent);
+        setColour (juce::ComboBox::backgroundColourId, col::bg);
+        setColour (juce::ComboBox::textColourId, col::text);
+        setColour (juce::ComboBox::arrowColourId, col::muted);
+        setColour (juce::ComboBox::focusedOutlineColourId, col::accent);
+        setColour (juce::PopupMenu::backgroundColourId, col::panel);
+        setColour (juce::PopupMenu::textColourId, col::text);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, col::accent.withAlpha (0.35f));
+        setColour (juce::PopupMenu::highlightedTextColourId, col::text);
+        setColour (juce::TextEditor::backgroundColourId, col::bg);
+        setColour (juce::TextEditor::textColourId, col::text);
+        setColour (juce::TextEditor::outlineColourId, col::border);
+        setColour (juce::TextEditor::focusedOutlineColourId, col::accent);
+        setColour (juce::CaretComponent::caretColourId, col::accentLt);
     }
 
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
@@ -113,6 +126,23 @@ public:
             g.drawRoundedRectangle (r, 7.0f, 1.0f);
         }
     }
+
+    void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
+    {
+        auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
+        g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (box.hasKeyboardFocus (false) ? col::accent : col::border);
+        g.drawRoundedRectangle (r, 7.0f, 1.0f);
+        juce::Path arrow;
+        const float ax = (float) w - 18, ay = (float) h * 0.5f;
+        arrow.startNewSubPath (ax - 4, ay - 2); arrow.lineTo (ax, ay + 2); arrow.lineTo (ax + 4, ay - 2);
+        g.setColour (col::muted);
+        g.strokePath (arrow, juce::PathStrokeType (1.5f));
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return sans (13.0f); }
+    juce::Font getPopupMenuFont() override { return sans (13.0f); }
 
     juce::Font getTextButtonFont (juce::TextButton& b, int) override
     {

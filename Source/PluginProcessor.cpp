@@ -8,15 +8,18 @@ namespace
 struct Binding { const char* id; float dsp::Settings::* field; };
 const Binding bindings[] = {
     { "in_gain", &dsp::Settings::inGain },     { "in_gate", &dsp::Settings::gate },        { "in_gate_rel", &dsp::Settings::gateRel },
-    { "eq_lowcut", &dsp::Settings::lowCut },   { "eq_pres", &dsp::Settings::pres },        { "eq_air", &dsp::Settings::air },
+    { "eq_mix", &dsp::Settings::eqMix },       { "eq_lowcut", &dsp::Settings::lowCut },   { "eq_pres", &dsp::Settings::pres },        { "eq_air", &dsp::Settings::air },
     { "eq_mud", &dsp::Settings::mud },         { "eq_mud_freq", &dsp::Settings::mudFreq }, { "eq_pres_freq", &dsp::Settings::presFreq },
     { "ds_amount", &dsp::Settings::dsAmount }, { "ds_freq", &dsp::Settings::dsFreq },
     { "cp_amount", &dsp::Settings::cpAmount }, { "cp_speed", &dsp::Settings::cpSpeed },   { "cp_makeup", &dsp::Settings::cpMakeup },
-    { "st_drive", &dsp::Settings::stDrive },   { "st_mix", &dsp::Settings::stMix },        { "st_tone", &dsp::Settings::stTone },
+    { "st_drive", &dsp::Settings::stDrive },   { "st_mix", &dsp::Settings::stMix },        { "st_tone", &dsp::Settings::stTone },    { "st_type", &dsp::Settings::stType },
     { "dl_mix", &dsp::Settings::dlMix },       { "dl_time", &dsp::Settings::dlTime },      { "dl_fb", &dsp::Settings::dlFb },
     { "dl_duck", &dsp::Settings::dlDuck },     { "dl_tone", &dsp::Settings::dlTone },
     { "rv_mix", &dsp::Settings::rvMix },       { "rv_size", &dsp::Settings::rvSize },      { "rv_predelay", &dsp::Settings::rvPredelay },
-    { "rv_damp", &dsp::Settings::rvDamp },
+    { "rv_damp", &dsp::Settings::rvDamp },     { "rv_lowcut", &dsp::Settings::rvLowcut }, { "rv_highcut", &dsp::Settings::rvHighcut },
+    { "rv_mid", &dsp::Settings::rvMid },       { "rv_mid_freq", &dsp::Settings::rvMidFreq },
+    { "mf_depth", &dsp::Settings::mfDepth },   { "mf_speed", &dsp::Settings::mfSpeed },   { "mf_mode", &dsp::Settings::mfMode },
+    { "mf_lo", &dsp::Settings::mfLo },         { "mf_hi", &dsp::Settings::mfHi },         { "mf_sens", &dsp::Settings::mfSens },
     { "sw_width", &dsp::Settings::swWidth },   { "sw_double", &dsp::Settings::swDouble },  { "sw_mono", &dsp::Settings::swMono },
 };
 constexpr int numBindings = (int) (sizeof (bindings) / sizeof (bindings[0]));
@@ -40,6 +43,7 @@ VocalizerProcessor::VocalizerProcessor()
 
     apvts.addParameterListener (id::autoAmount, this);
     apvts.addParameterListener (id::character, this);
+    apvts.addParameterListener (id::style, this);
 
     uiState.setProperty ("lang", 0, nullptr);
     uiState.setProperty ("advanced", false, nullptr);
@@ -51,6 +55,7 @@ VocalizerProcessor::VocalizerProcessor()
 
 VocalizerProcessor::~VocalizerProcessor()
 {
+    if (ownSlot >= 0) link::Registry::get().release (ownSlot);
     cancelPendingUpdate();
     analysisThread.stopThread (4000);
 }
@@ -68,7 +73,8 @@ void VocalizerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     chain.prepare (sampleRate, samplesPerBlock);
     inLoud.prepare (sampleRate);
     outLoud.prepare (sampleRate);
-    setLatencySamples (chain.latencySamples());
+    fitProc.prepare (sampleRate);
+    setLatencySamples (linkMode.load() ? 0 : chain.latencySamples());
 
     if (captureState.load() == (int) CaptureState::Idle || std::abs (captureRate - sampleRate) > 1.0)
     {
@@ -89,6 +95,39 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     inPeak.store (std::max (buffer.getMagnitude (0, 0, n), buffer.getMagnitude (1, 0, n)));
     inLoud.process (buffer.getReadPointer (0), buffer.getReadPointer (1), n);
+
+    // ---- Link mode: this instance sits on the beat and makes room for a vocal ----
+    if (linkMode.load())
+    {
+        dsp::FitInput in;
+        const int idx = ownSlot;
+        if (idx >= 0)
+        {
+            auto& sl = link::Registry::get().slot (idx);
+            const double age = juce::Time::getMillisecondCounterHiRes() - sl.vocalStamp.load();
+            in.active = sl.enabled.load() != 0 && age < 400.0;
+            in.mode = sl.mode.load();
+            for (int b = 0; b < link::numBands; ++b) in.vocalBandDb[b] = sl.vocalBandDb[(size_t) b].load();
+            in.vocalLevelDb = sl.vocalLevelDb.load();
+            in.depth = sl.depth.load(); in.speed = sl.speed.load();
+            in.lo = sl.lo.load(); in.hi = sl.hi.load(); in.sens = sl.sens.load();
+        }
+        fitProc.process (buffer, in);
+        if (idx >= 0)
+        {
+            auto& sl = link::Registry::get().slot (idx);
+            for (int b = 0; b < link::numBands; ++b)
+            {
+                sl.reductionDb[(size_t) b].store (fitProc.reductionDb[b]);
+                sl.beatBandDb[(size_t) b].store (fitProc.beatBandDb[b]);
+            }
+            sl.broadbandDb.store (fitProc.broadbandDb);
+            sl.linkStamp.store (juce::Time::getMillisecondCounterHiRes());
+        }
+        outPeak.store (std::max (buffer.getMagnitude (0, 0, n), buffer.getMagnitude (1, 0, n)));
+        outLoud.process (buffer.getReadPointer (0), buffer.getReadPointer (1), n);
+        return;
+    }
 
     // ---- capture for the analysis (raw input, only while something is playing) ----
     if (captureState.load() == (int) CaptureState::Capturing)
@@ -125,6 +164,27 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                 settings.bpm = *bpm;
 
     chain.process (buffer, settings);
+
+    // ---- Mix fit: send the vocal's band levels and the settings to the linked beat track ----
+    if (const int t = targetSlot.load(); t >= 0)
+    {
+        auto& sl = link::Registry::get().slot (t);
+        if (sl.used.load() != 0 && sl.id.load() == targetLinkId.load())
+        {
+            const bool on = settings.on[MixFit];
+            sl.enabled.store (on ? 1 : 0);
+            if (on)
+            {
+                for (int b = 0; b < link::numBands; ++b) sl.vocalBandDb[(size_t) b].store (chain.fitBandDb[(size_t) b].load());
+                sl.vocalLevelDb.store (chain.fitLevelDb.load());
+                sl.mode.store (settings.mfMode > 0.5f ? 1 : 0);
+                sl.depth.store (settings.mfDepth); sl.speed.store (settings.mfSpeed);
+                sl.lo.store (settings.mfLo); sl.hi.store (settings.mfHi); sl.sens.store (settings.mfSens);
+                sl.vocalStamp.store (juce::Time::getMillisecondCounterHiRes());
+            }
+        }
+    }
+
     outPeak.store (std::max (buffer.getMagnitude (0, 0, n), buffer.getMagnitude (1, 0, n)));
     outLoud.process (buffer.getReadPointer (0), buffer.getReadPointer (1), n);
 }
@@ -242,16 +302,50 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
     const auto& c = chars[juce::jlimit (0, numCharacters - 1, ch)];
     auto lerp = [a] (float neutral, float target) { return neutral + a * (target - neutral); };
 
+    // Style = the target sound of a professional mix in that genre.
+    // Tonal targets are levels relative to the 500 Hz - 2 kHz band of the vocal.
+    struct Style
+    {
+        float mudT, presT, airT, presFreq;      // tonal balance targets
+        float comp, speed, deess;               // dynamics
+        float satType, drive, satMix;           // saturation (0 tube, 1 overdrive)
+        float dlTime, dlMix, dlFb;              // delay (index into delayBeats)
+        float rvMix, rvSize, rvLow, rvHigh;     // reverb
+        float width, dbl, fitDepth;             // stereo, Mix fit
+    };
+    static const Style styles[numStyles] = {
+        // Pop: bright, dense, upfront, polished space
+        { 2.0f, -3.0f, -14.0f, 3500, 0.65f, 0.60f,  0.10f, 0, 0.22f, 0.50f, 1, 0.10f, 0.25f, 0.12f, 0.45f, 300, 9000, 1.15f, 0.15f, 4.0f },
+        // R&B: smooth, warm, wide, longer space
+        { 2.5f, -3.5f, -14.5f, 3000, 0.60f, 0.45f,  0.05f, 0, 0.20f, 0.50f, 0, 0.12f, 0.30f, 0.16f, 0.60f, 250, 8000, 1.20f, 0.20f, 4.0f },
+        // Hip-hop: dry, punchy, forward, gritty
+        { 2.0f, -2.5f, -16.0f, 3500, 0.75f, 0.80f,  0.10f, 1, 0.18f, 0.35f, 2, 0.06f, 0.20f, 0.06f, 0.30f, 400, 7000, 1.05f, 0.08f, 5.0f },
+        // Rock: mid-forward, driven, controlled
+        { 2.5f, -2.0f, -17.0f, 2800, 0.70f, 0.65f,  0.00f, 1, 0.30f, 0.45f, 1, 0.08f, 0.25f, 0.10f, 0.50f, 300, 7500, 1.10f, 0.12f, 4.0f },
+        // Acoustic: natural, open, gentle
+        { 3.5f, -4.5f, -16.0f, 3200, 0.40f, 0.35f, -0.05f, 0, 0.10f, 0.40f, 0, 0.07f, 0.20f, 0.14f, 0.55f, 200, 9000, 1.05f, 0.05f, 3.0f },
+    };
+    const auto& st = styles[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
+
+    // EQ: correct the measured balance towards the style's target
+    const float mudCut  = juce::jlimit (-6.0f, 0.0f, -0.7f * (r.relMud - st.mudT));
+    const float presAdj = juce::jlimit (-2.0f, 6.0f, -0.6f * (r.relPres - st.presT));
+    const float airAdj  = r.hasAir ? juce::jlimit (0.0f, 7.0f, -0.5f * (r.relAir - st.airT)) : 0.0f;
+    const float compAmt = juce::jlimit (0.2f, 0.9f, st.comp + (r.valid ? (r.dynRangeDb - 14.0f) / 30.0f : 0.0f));
+    const float fx = 0.4f + 0.6f * a;          // how much of the style's effects
+
     std::map<juce::String, float> v = {
         { "in_gain", r.valid ? r.inGain : 0.0f }, { "in_gate", r.valid ? r.gate : -80.0f }, { "in_gate_rel", 80.0f },
-        { "eq_lowcut", lerp (80.0f, r.lowCut) }, { "eq_mud", a * r.mud }, { "eq_mud_freq", r.mudFreq },
-        { "eq_pres", a * r.pres + c.pres }, { "eq_pres_freq", r.presFreq }, { "eq_air", a * r.air + c.air },
-        { "ds_amount", lerp (0.3f, r.dsAmount) }, { "ds_freq", r.dsFreq },
-        { "cp_amount", lerp (0.3f, r.cpAmount) }, { "cp_speed", 0.5f }, { "cp_makeup", 0.0f },
-        { "st_drive", 0.08f + 0.17f * a + c.drive }, { "st_mix", 0.5f }, { "st_tone", c.tone },
-        { "dl_mix", 0.04f + 0.08f * a + c.dl }, { "dl_time", 1.0f }, { "dl_fb", 0.25f }, { "dl_duck", 6.0f }, { "dl_tone", 4000.0f },
-        { "rv_mix", 0.05f + 0.1f * a + c.rv }, { "rv_size", 0.45f }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
-        { "sw_width", 1.0f + 0.15f * a + c.width }, { "sw_double", 0.15f * a }, { "sw_mono", 120.0f },
+        { "eq_mix", 1.0f }, { "eq_lowcut", lerp (80.0f, r.lowCut) }, { "eq_mud", a * mudCut }, { "eq_mud_freq", r.mudFreq },
+        { "eq_pres", a * presAdj + c.pres }, { "eq_pres_freq", st.presFreq }, { "eq_air", a * airAdj + c.air },
+        { "ds_amount", lerp (0.3f, r.dsAmount + st.deess) }, { "ds_freq", r.dsFreq },
+        { "cp_amount", lerp (0.3f, compAmt) }, { "cp_speed", st.speed }, { "cp_makeup", 0.0f },
+        { "st_type", st.satType }, { "st_drive", st.drive * fx + c.drive }, { "st_mix", st.satMix }, { "st_tone", c.tone },
+        { "dl_mix", st.dlMix * fx + c.dl }, { "dl_time", st.dlTime }, { "dl_fb", st.dlFb }, { "dl_duck", 6.0f }, { "dl_tone", 4000.0f },
+        { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
+        { "rv_lowcut", st.rvLow }, { "rv_highcut", st.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
+        { "sw_width", 1.0f + (st.width - 1.0f) * a + c.width }, { "sw_double", st.dbl * a }, { "sw_mono", 120.0f },
+        { "mf_depth", st.fitDepth }, { "mf_speed", 0.5f }, { "mf_mode", 1.0f }, { "mf_lo", 300.0f }, { "mf_hi", 5000.0f }, { "mf_sens", 0.5f },
     };
 
     for (int m = 0; m < NumModules; ++m)
@@ -259,7 +353,8 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         const bool edited = isModuleEdited (m);
         for (auto* d : paramsOf (m))
         {
-            const float val = juce::jlimit (d->min, d->max, v[d->id]);
+            auto it = v.find (d->id);
+            const float val = juce::jlimit (d->min, d->max, it != v.end() ? it->second : d->def);
             if (overwriteEdited || ! edited)
                 setParam (d->id, val);
             autoValues[d->id] = val;
@@ -291,6 +386,85 @@ void VocalizerProcessor::resetModuleToAuto (int module)
 }
 
 // ------------------------------------------------------------------------------------------------
+// Mix fit link
+// ------------------------------------------------------------------------------------------------
+void VocalizerProcessor::setLinkMode (bool shouldBeLink)
+{
+    auto& reg = link::Registry::get();
+    if (shouldBeLink == linkMode.load()) return;
+    if (shouldBeLink)
+    {
+        cancelCapture();
+        if (linkName.isEmpty()) linkName = trackName.isNotEmpty() ? trackName : juce::String ("Beat ") + juce::String (instanceId);
+        ownSlot = reg.claim (instanceId, linkName);
+        linkMode.store (true);
+        setLatencySamples (0);
+    }
+    else
+    {
+        linkMode.store (false);
+        if (ownSlot >= 0) reg.release (ownSlot);
+        ownSlot = -1;
+        setLatencySamples (chain.latencySamples());
+    }
+    uiState.setProperty ("linkMode", shouldBeLink, nullptr);
+}
+
+void VocalizerProcessor::setLinkName (const juce::String& name)
+{
+    linkName = name.trim();
+    linkNameSetByUser = linkName.isNotEmpty();
+    if (linkName.isEmpty()) linkName = trackName.isNotEmpty() ? trackName : juce::String ("Beat ") + juce::String (instanceId);
+    if (ownSlot >= 0) link::Registry::get().rename (ownSlot, linkName);
+}
+
+void VocalizerProcessor::updateTrackProperties (const TrackProperties& props)
+{
+    // may be called on any thread: hop to the message thread
+    juce::MessageManager::callAsync ([safe = juce::WeakReference<VocalizerProcessor> (this), name = props.name]
+    {
+        if (auto* self = safe.get())
+        {
+            self->trackName = name;
+            if (! self->linkNameSetByUser && name.isNotEmpty())
+            {
+                self->linkName = name;
+                if (self->ownSlot >= 0) link::Registry::get().rename (self->ownSlot, name);
+            }
+        }
+    });
+}
+
+void VocalizerProcessor::selectLinkTarget (int linkId)
+{
+    auto& reg = link::Registry::get();
+    // tell the previous link to stop ducking
+    if (const int old = targetSlot.load(); old >= 0) reg.slot (old).enabled.store (0);
+    targetLinkId.store (linkId);
+    targetLinkName = {};
+    for (auto& info : reg.list())
+        if (info.id == linkId) targetLinkName = info.name;
+    targetSlot.store (reg.indexOf (linkId));
+}
+
+void VocalizerProcessor::refreshLinkTarget()
+{
+    auto& reg = link::Registry::get();
+    int idx = reg.indexOf (targetLinkId.load());
+    if (idx < 0 && targetLinkName.isNotEmpty())
+    {   // e.g. after loading a project: instance ids are new, find the link by its name
+        idx = reg.indexOfName (targetLinkName);
+        if (idx >= 0) targetLinkId.store (reg.slot (idx).id.load());
+    }
+    else if (idx >= 0)
+    {
+        for (auto& info : reg.list())
+            if (info.id == targetLinkId.load()) targetLinkName = info.name;
+    }
+    targetSlot.store (idx);
+}
+
+// ------------------------------------------------------------------------------------------------
 // State
 // ------------------------------------------------------------------------------------------------
 void VocalizerProcessor::getStateInformation (juce::MemoryBlock& dest)
@@ -303,6 +477,13 @@ void VocalizerProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::ValueTree autoTree ("Auto");
     for (auto& [k, val] : autoValues) autoTree.setProperty (k, val, nullptr);
     root.appendChild (autoTree, nullptr);
+
+    juce::ValueTree lk ("Link");
+    lk.setProperty ("linkMode", linkMode.load(), nullptr);
+    lk.setProperty ("linkName", linkName, nullptr);
+    lk.setProperty ("linkNameByUser", linkNameSetByUser, nullptr);
+    lk.setProperty ("target", targetLinkName, nullptr);
+    root.appendChild (lk, nullptr);
 
     juce::ValueTree ui ("UI");
     for (auto key : { "lang", "advanced", "skipped", "selected", "units" })
@@ -337,6 +518,16 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
     auto ui = root.getChildWithName ("UI");
     for (auto key : { "lang", "advanced", "skipped", "selected", "units" })
         if (ui.hasProperty (key)) uiState.setProperty (key, ui.getProperty (key), nullptr);
+    if (auto lk = root.getChildWithName ("Link"); lk.isValid())
+    {
+        linkNameSetByUser = lk.getProperty ("linkNameByUser", false);
+        linkName = lk.getProperty ("linkName", "").toString();
+        targetLinkName = lk.getProperty ("target", "").toString();
+        targetLinkId.store (0);
+        setLinkMode ((bool) lk.getProperty ("linkMode", false));
+        if (ownSlot >= 0) link::Registry::get().rename (ownSlot, linkName);
+        refreshLinkTarget();
+    }
     uiState.setProperty ("autoApplied", (int) juce::Time::getMillisecondCounter(), nullptr);
 }
 
