@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VOCALIZER VERSION 1.0.0 LANGUAGES C CXX)
+project(VOCALIZER VERSION 1.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,7 +34,8 @@ if(VOCALIZER_STANDALONE)
 endif()
 
 juce_add_plugin(VOCALIZER
-    COMPANY_NAME "VOCALIZER"
+    COMPANY_NAME "SilentOne"
+    COMPANY_WEBSITE "https://github.com/musicbysilentone/vocalizer"
     PRODUCT_NAME "VOCALIZER"
     PLUGIN_MANUFACTURER_CODE Vclz
     PLUGIN_CODE Vcl1

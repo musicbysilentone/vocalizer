@@ -41,7 +41,7 @@ Stáhněte si zip pro svůj systém ze stránky **Releases** v repozitáři.
 
 ### Mac
 
-1. Rozbalte `VOCALIZER-1.0.0-macOS-VST3.zip`.
+1. Rozbalte `VOCALIZER-1.0.1-macOS-VST3.zip`.
 2. Složku `VOCALIZER.vst3` zkopírujte do `~/Library/Audio/Plug-Ins/VST3/`
    (ve Finderu: Přejít → Přejít na složku… → vložte cestu).
 3. Plugin není podepsaný certifikátem Apple. Poprvé ho proto odblokujte v Terminálu:
@@ -52,7 +52,7 @@ Stáhněte si zip pro svůj systém ze stránky **Releases** v repozitáři.
 
 ### Windows
 
-1. Rozbalte `VOCALIZER-1.0.0-Windows-VST3.zip`.
+1. Rozbalte `VOCALIZER-1.0.1-Windows-VST3.zip`.
 2. Celou složku `VOCALIZER.vst3` zkopírujte do `C:\Program Files\Common Files\VST3\`.
 
 ### Načtení v DAW

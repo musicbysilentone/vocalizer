@@ -40,7 +40,7 @@ Download the zip for your system from the repository's **Releases** page.
 
 ### Mac
 
-1. Unzip `VOCALIZER-1.0.0-macOS-VST3.zip`.
+1. Unzip `VOCALIZER-1.0.1-macOS-VST3.zip`.
 2. Copy the `VOCALIZER.vst3` folder to `~/Library/Audio/Plug-Ins/VST3/`
    (Finder: Go → Go to Folder… → paste the path).
 3. The plugin is not signed with an Apple Developer certificate. Unblock it once in Terminal:
@@ -51,7 +51,7 @@ Download the zip for your system from the repository's **Releases** page.
 
 ### Windows
 
-1. Unzip `VOCALIZER-1.0.0-Windows-VST3.zip`.
+1. Unzip `VOCALIZER-1.0.1-Windows-VST3.zip`.
 2. Copy the whole `VOCALIZER.vst3` folder to `C:\Program Files\Common Files\VST3\`.
 
 ### Loading it in your DAW
