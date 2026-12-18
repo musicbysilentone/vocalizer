@@ -34,7 +34,7 @@ if(VOCALIZER_STANDALONE)
 endif()
 
 juce_add_plugin(VOCALIZER
-    COMPANY_NAME "SilentOne"
+    COMPANY_NAME "silenTone"
     COMPANY_WEBSITE "https://github.com/musicbysilentone/vocalizer"
     PRODUCT_NAME "VOCALIZER"
     PLUGIN_MANUFACTURER_CODE Vclz

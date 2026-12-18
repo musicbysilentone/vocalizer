@@ -2,8 +2,8 @@
 
 ## 1.0.1 – 2026-12-18
 
-- Výrobce pluginu je teď SilentOne (v DAW je vedle GUNMAN a MELODIZER). ID pluginu se nezměnilo, staré projekty fungují.
-  Vendor is now SilentOne; plugin ID unchanged, existing projects keep working.
+- Výrobce pluginu je teď silenTone (v DAW je vedle GUNMAN a MELODIZER). ID pluginu se nezměnilo, staré projekty fungují.
+  Vendor is now silenTone; plugin ID unchanged, existing projects keep working.
 
 ## 1.0.0 – 2026-12-18
 
