@@ -118,6 +118,29 @@ int main (int argc, char** argv)
         CHECK (out.getMagnitude (0, out.getNumSamples()) < 4.0f, "no runaway level at " + String (rate) + " Hz");
     }
 
+    // ---- stability: long runs, all sample rates, random block sizes (regression for a delay-line overrun) ----
+    for (double rate : { 44100.0, 48000.0, 88200.0, 96000.0 })
+    {
+        VocalizerProcessor sp;
+        sp.setPlayConfigDetails (2, 2, rate, 1024);
+        sp.prepareToPlay (rate, 1024);
+        auto in = makeVocal (rate, 20.0, -20.0f);
+        Random rnd (7);
+        MidiBuffer midi;
+        float peak = 0; bool finite = true;
+        for (int pos = 0; pos < in.getNumSamples();)
+        {
+            const int n = std::min (1 + rnd.nextInt (1024), in.getNumSamples() - pos);
+            AudioBuffer<float> view (in.getArrayOfWritePointers(), 2, pos, n);
+            sp.processBlock (view, midi);
+            const float m = view.getMagnitude (0, n);
+            finite = finite && std::isfinite (m);
+            peak = std::max (peak, m);
+            pos += n;
+        }
+        CHECK (finite && peak < 2.0f, "stable for 20 s at " + String (rate) + " Hz with random block sizes (peak " + String (peak, 3) + ")");
+    }
+
     // ---- LUFS calibration: 997 Hz sine, -20 dBFS peak on both channels = -20 LUFS (BS.1770) ----
     {
         nv::dsp::LoudnessMeter m;

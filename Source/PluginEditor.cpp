@@ -504,6 +504,12 @@ public:
         reanalyze.onClick = [this] { if (onReanalyze) onReanalyze(); };
         addAndMakeVisible (reanalyze);
 
+        output.setSliderStyle (Slider::LinearHorizontal);
+        output.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        output.setDoubleClickReturnValue (true, 0.0);
+        outputAtt = std::make_unique<SliderAtt> (p.apvts, id::outGain, output);
+        addAndMakeVisible (output);
+
         closeHelp.setButtonText ("x");
         closeHelp.onClick = [this] { if (onCloseHelp) onCloseHelp(); };
         addChildComponent (closeHelp);
@@ -518,6 +524,7 @@ public:
         amount.setVisible (! help);
         for (auto& b : chars) b.setVisible (! help);
         reanalyze.setVisible (! help);
+        output.setVisible (! help);
         closeHelp.setVisible (help);
         repaint();
     }
@@ -560,6 +567,9 @@ public:
                     amount.getBounds().withTrimmedTop (amount.getHeight() - 4).withHeight (18).translated (0, 4), Justification::centred);
         g.setFont (sans (12.0f)); g.setColour (col::muted);
         g.drawText (tr ("character", lang), 18, 164, 200, 18, Justification::centredLeft);
+        g.drawText (tr ("output", lang), 18, 286, 200, 18, Justification::centredLeft);
+        g.setFont (mono (12.0f)); g.setColour (col::text);
+        g.drawText (paramText (p, id::outGain), (int) w - 18 - 90, 286, 90, 18, Justification::centredRight);
 
         // analysis summary
         const auto& a = p.getAnalysis();
@@ -578,6 +588,7 @@ public:
         for (int i = 0; i < numCharacters; ++i)
             chars[(size_t) i].setBounds (18 + (i % 2) * (bw + 6), 188 + (i / 2) * 40, bw, 34);
         reanalyze.setBounds (18, getHeight() - 58, w - 36, 40);
+        output.setBounds (18, 308, w - 36, 28);
         closeHelp.setBounds (w - 18 - 28, 16, 28, 28);
     }
 
@@ -586,8 +597,8 @@ private:
     bool help = false;
     int module = 1;
     Lang lang = Lang::EN;
-    Slider amount;
-    std::unique_ptr<SliderAtt> amountAtt;
+    Slider amount, output;
+    std::unique_ptr<SliderAtt> amountAtt, outputAtt;
     std::array<TextButton, numCharacters> chars;
     TextButton reanalyze, closeHelp;
 };
@@ -838,7 +849,11 @@ public:
 
         drawLogo (g, { 20, 15, 26, 26 });
         g.setFont (sans (17.0f, true)); g.setColour (col::text);
-        g.drawText ("V O C A L I Z E R", 56, 14, 160, 28, Justification::centredLeft);
+        g.drawText ("V O C A L I Z E R", 56, 14, 170, 28, Justification::centredLeft);
+       #ifdef VOCALIZER_VERSION
+        g.setFont (mono (10.0f)); g.setColour (col::muted);
+        g.drawText (String ("v") + VOCALIZER_VERSION, 186, 22, 60, 14, Justification::centredLeft);
+       #endif
 
         // segmented backgrounds
         for (auto* pair : { &segView, &segLang, &segUnits })

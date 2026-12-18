@@ -126,8 +126,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                        NormalisableRange<float> (0.f, 1.f), 0.8f));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id::character, 1 }, "Character",
                                                         StringArray { "Natural", "Warm", "Bright", "Airy" }, 0));
+    static const ParamDef outDef { "out_gain", "Output", "Output", -12.f, 12.f, 0.f, 0.f, Unit::dB, -1, false, false };
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id::outGain, 1 }, "Output",
-                                                       NormalisableRange<float> (-12.f, 12.f), 0.f));
+                                                       NormalisableRange<float> (-12.f, 12.f), 0.f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return formatValue (outDef, v); })));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { id::bypass, 1 }, "Bypass", false));
     return layout;
 }
@@ -210,7 +212,7 @@ juce::String tr (const char* key, Lang lang)
         { "char1", "Warm", "Warm" },
         { "char2", "Bright", "Bright" },
         { "char3", "Airy", "Airy" },
-        { "output", "Output", "Výstup" },
+        { "output", "Output", "Output" },
         { "whatItDoes", "What it does", "Co dělá" },
         { "whenToTouch", "When to touch it", "Kdy na to sáhnout" },
         { "clickModule", "Click any module above to read about it.", "Klikněte na modul nahoře a přečtěte si o něm." },

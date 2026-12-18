@@ -86,11 +86,15 @@ struct DelayLine
     float read (float delaySamples) const
     {
         const int n = (int) buf.size();
-        float pos = (float) w - 1.0f - delaySamples;
-        while (pos < 0) pos += (float) n;
+        // double precision + explicit index wrap: a float position like -1e-7 + n rounds to exactly n,
+        // which would read one sample past the end of the buffer
+        double pos = (double) w - 1.0 - (double) std::max (0.0f, delaySamples);
+        pos -= std::floor (pos / (double) n) * (double) n;
         int i0 = (int) pos;
-        float fr = pos - (float) i0;
-        int i1 = i0 + 1 >= n ? 0 : i0 + 1;
+        const float fr = (float) (pos - (double) i0);
+        if (i0 >= n) i0 -= n;
+        if (i0 < 0) i0 += n;
+        const int i1 = i0 + 1 >= n ? 0 : i0 + 1;
         return buf[(size_t) i0] + fr * (buf[(size_t) i1] - buf[(size_t) i0]);
     }
 };

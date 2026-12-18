@@ -2,7 +2,12 @@ name: Build VOCALIZER VST3 (macOS + Windows)
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -18,7 +23,7 @@ jobs:
     name: ${{ matrix.name }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -30,8 +35,45 @@ jobs:
         if: runner.os == 'macOS'
         run: codesign --force --deep --sign - build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3
 
+      - name: Package zip
+        shell: bash
+        run: |
+          VERSION=$(sed -nE 's/^project\(VOCALIZER VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          NAME="VOCALIZER-${VERSION}-${{ matrix.name }}-VST3.zip"
+          mkdir -p dist
+          cd build/VOCALIZER_artefacts/Release/VST3
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent VOCALIZER.vst3 "$GITHUB_WORKSPACE/dist/$NAME"
+          else
+            7z a -tzip "$GITHUB_WORKSPACE/dist/$NAME" VOCALIZER.vst3 > /dev/null
+          fi
+          ls -la "$GITHUB_WORKSPACE/dist"
+
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: VOCALIZER-VST3-${{ matrix.name }}
-          path: build/VOCALIZER_artefacts/Release/VST3/
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="docs/release-notes/${GITHUB_REF_NAME}.md"
+          [ -f "$NOTES" ] || NOTES="CHANGELOG.md"
+          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            --title "VOCALIZER $VERSION" \
+            --notes-file "$NOTES"

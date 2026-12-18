@@ -1,62 +1,85 @@
-# VOCALIZER – vokální řetězec (VST3)
+# VOCALIZER
 
-Plugin pro zpracování vokálů: poslechne 30 s samotného vokálu, změří hlas a sám nastaví
-Input (gain staging + gate) → EQ → De-esser → Kompresor → Saturace → Stereo → Delay → Reverb.
-Všechno jde doladit ručně, UI má režim Simple/Advanced, nápovědu a přepínač CZ/EN.
+**Vokální řetězec, který se nastaví sám.** VST3 plugin pro Mac a Windows: poslechne 30 sekund
+samotného vokálu, změří hlas a nastaví gain staging, gate, EQ, de-esser, kompresor, saturaci,
+stereo, delay a reverb. Pak si všechno doladíte – třemi posuvníky, nebo do detailu.
 
-Verze 0.1 – fáze 1. Mix fit (sidechain / frequency ducking + VOCALIZER Link) přijde ve fázi 2.
+*A vocal chain that sets itself up. VST3 for Mac and Windows – listens to 30 s of solo vocals and
+configures the whole chain. [English manual →](docs/MANUAL_EN.md)*
 
-## Nejjednodušší cesta: nechat to sestavit GitHub
+![VOCALIZER](docs/images/main-cs.png)
 
-1. Založte si na GitHubu nový (klidně soukromý) repozitář a nahrajte do něj obsah této složky
-   (včetně skryté složky `.github`).
-2. Na GitHubu otevřete záložku **Actions** – sestavení pro macOS i Windows se spustí samo (~10 min).
-3. Po doběhnutí si dole u běhu stáhněte **VOCALIZER-VST3-macOS** a **VOCALIZER-VST3-Windows**.
+## Stažení a instalace
 
-## Sestavení na vlastním počítači
+Hotové soubory jsou na stránce **[Releases](../../releases)**.
 
-Potřebujete CMake 3.22+ a:
-- **Mac:** Xcode (z App Store) + Command Line Tools
-- **Windows:** Visual Studio 2022 Community s „Desktop development with C++“
+| Systém | Soubor | Kam zkopírovat `VOCALIZER.vst3` |
+|---|---|---|
+| macOS 10.13+ (Apple Silicon i Intel) | `VOCALIZER-<verze>-macOS-VST3.zip` | `~/Library/Audio/Plug-Ins/VST3/` |
+| Windows 10 / 11 (64bit) | `VOCALIZER-<verze>-Windows-VST3.zip` | `C:\Program Files\Common Files\VST3\` |
 
-V terminálu ve složce projektu:
+Na Macu plugin poprvé odblokujte v Terminálu (není podepsaný certifikátem Apple):
+
+```
+xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+```
+
+Pak v DAW spusťte nové prohledání pluginů.
+
+## Funkce
+
+- **Automatická analýza 30 s vokálu** – úroveň, šum, dynamika, zahuhlání, sykavky, nejnižší frekvence hlasu.
+- **Řetězec:** Input (gain staging + gate) → EQ → De-esser → Compressor → Saturation → Stereo → Delay + Reverb.
+- **Auto amount a Character** (Natural / Warm / Bright / Airy) – jedním ovladačem změníte celý mix; ruční úpravy zůstanou.
+- **Simple / Advanced** – 1–3 posuvníky na modul, nebo všechny parametry.
+- **Nápověda** ke každému modulu – co dělá a kdy na něj sáhnout.
+- **CZ / EN** rozhraní, **dBFS / LUFS** měření (EBU R128), zvětšovatelné okno.
+
+## Dokumentace
+
+- 📖 [Uživatelská příručka (čeština)](docs/MANUAL_CS.md)
+- 📖 [User manual (English)](docs/MANUAL_EN.md)
+- 📝 [Changelog](CHANGELOG.md)
+
+| Analýza | Nápověda + LUFS | Advanced |
+|---|---|---|
+| ![](docs/images/analysis-cs.png) | ![](docs/images/help-lufs-cs.png) | ![](docs/images/advanced-en.png) |
+
+## Sestavení ze zdrojového kódu
+
+Každý push do `main` sestaví plugin pro Mac i Windows automaticky (záložka **Actions**).
+Vydání verze: zvyšte `VERSION` v `CMakeLists.txt`, přidejte `docs/release-notes/v<verze>.md`
+a pushněte tag `v<verze>` – GitHub vytvoří Release se zipy pro oba systémy.
+
+Ručně (CMake 3.22+, na Macu Xcode, na Windows Visual Studio 2022 s C++):
 
 ```
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --target VOCALIZER_VST3
 ```
 
-JUCE se stáhne automaticky. Hotový plugin je v `build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3`.
+JUCE se stáhne automaticky. Výsledek: `build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3`.
 
-## Instalace
+Offline testy (Linux, potřebují displej – např. `xvfb-run`):
 
-- **Mac:** zkopírujte `VOCALIZER.vst3` do `~/Library/Audio/Plug-Ins/VST3/`.
-  Plugin není podepsaný certifikátem Apple, proto ho poprvé odblokujte v Terminálu:
-  `xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3`
-- **Windows:** zkopírujte celou složku `VOCALIZER.vst3` do `C:\Program Files\Common Files\VST3\`.
+```
+cmake -B build -DVOCALIZER_TESTS=ON && cmake --build build --target VocalizerTests
+xvfb-run build/VocalizerTests_artefacts/Release/VocalizerTests out/
+```
 
-Pak v Abletonu (Options → Plug-ins → Rescan) nebo FL Studiu (Options → Manage plugins → Find plugins)
-znovu prohledejte pluginy.
+### Struktura
 
-## Jak se používá
+| Soubor | Obsah |
+|---|---|
+| `Source/DSP.h` | Zpracování zvuku – všechny moduly, LUFS měřák |
+| `Source/Analyzer.cpp` | Analýza 30s úryvku a návrh nastavení |
+| `Source/Params.cpp` | Parametry a všechny texty CZ / EN |
+| `Source/PluginProcessor.cpp` | Plugin: zpracování, analýza, auto nastavení, ukládání stavu |
+| `Source/PluginEditor.cpp` | Uživatelské rozhraní |
+| `test/TestMain.cpp` | Offline testy a snímky UI |
 
-1. Vložte VOCALIZER na vokální stopu, dejte ji na solo a pusťte přehrávání.
-2. Plugin poslouchá 30 s zpěvu (ticho nepočítá) a pak sám nastaví celý řetězec.
-   Můžete taky dát „Stop a analyzovat“ dřív (po 3 s), nebo analýzu přeskočit.
-3. Dolaďte: každý modul má na dlaždici hlavní knob, v detailu 2–3 posuvníky,
-   v režimu Advanced všechny parametry. Žlutá tečka = upraveno ručně, „Vrátit na auto“ to vrátí.
-4. **Síla autonastavení** a **Charakter** (Přirozený / Teplý / Jasný / Vzdušný) přepočítají všechny
-   moduly, které jste ručně neupravovali.
+## Licence
 
-## Struktura
-
-- `Source/DSP.h` – zpracování zvuku (všechny moduly)
-- `Source/Analyzer.cpp` – analýza 30s úryvku
-- `Source/Params.cpp` – parametry a všechny texty CZ/EN
-- `Source/PluginEditor.cpp` – UI
-- `test/TestMain.cpp` – offline testy (`cmake -B build -DVOCALIZER_TESTS=ON`)
-
-## Licence JUCE
-
-JUCE 8 je zdarma pod licencí AGPLv3, nebo s bezplatnou licencí „JUCE Starter“ pro osobní použití
-a firmy s obratem do 50 000 USD. Pokud budete plugin prodávat, zkontrolujte podmínky na juce.com.
+Plugin je postavený na [JUCE 8](https://juce.com), který je k dispozici pod licencí AGPLv3 nebo pod
+licencí JUCE (včetně bezplatné varianty pro menší projekty). Před veřejným šířením nebo prodejem
+zkontrolujte podmínky na [juce.com/get-juce](https://juce.com/get-juce).
