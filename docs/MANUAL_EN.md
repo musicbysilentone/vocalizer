@@ -1,9 +1,10 @@
-# VOCALIZER 1.2 – User Manual
+# VOCALIZER 1.3 – User Manual
 
 VOCALIZER is a VST3 vocal processing plugin. It listens to 30 seconds of solo vocals, measures
 the voice and, following the style you pick (Pop, R&B, Hip-hop, Rock, Acoustic), sets up the whole
 chain: gain staging, gate, EQ, de-esser, compressor, saturation, stereo, delay and reverb.
-**Mix fit** also makes room for the vocal in the beat. Then you fine-tune anything you like.
+**Mix fit** also makes room for the vocal in the beat. Then you fine-tune anything you like and
+**add more effects** (another EQ, Gate, Compressor, …) anywhere in the chain.
 
 ![VOCALIZER – main window](images/main-en.png)
 
@@ -132,19 +133,29 @@ analysis** – the plugin recalculates from the stored measurements.
 | **Help** | A one-line description under every module and detailed help for the selected module. |
 | **⏻** | Bypasses the whole plugin. |
 
-### Module tiles
+### Module tiles = the chain
 
-Nine tiles: Input, EQ, De-esser, Compressor, Saturation, Delay, Reverb, Stereo, Mix fit.
-Each has a **main knob** (Input has two: Gain and Gate) and an **on/off switch**. Click a tile
-to select the module; its detail appears below.
+The tiles run left to right **in the order the sound is processed**. Default row: Input, EQ,
+De-esser, Compressor, Saturation, Stereo, Delay, Reverb, then the **+ Add effect** button and Mix fit
+at the end. Each tile has a **main knob** (Input has two: Gain and Gate) and an **on/off switch**.
+Click a tile to select the module; its detail appears below.
 
-- **Amber dot** next to the name = you changed the module by hand.
-- **Reset to auto** (in the module detail) brings back the automatic values.
+- **Moving:** grab a tile (anywhere except the knob and the switch) and drag it left or right.
+  A purple line shows where it will go. This changes the processing order – e.g. compressor before EQ.
+- **Right-click** a tile: **Duplicate**, **Move left / right**, and **Remove** for added effects.
+- **+ Add effect** adds another effect at the end of the chain: EQ, Gate, Compressor, De-esser,
+  Saturation, Delay or Reverb (section 6, Added effects). Every type can be in the chain several
+  times, each in a different place with different settings.
+- When the tiles don't fit, a **scrollbar** appears below them; the mouse wheel scrolls the row too.
+- **Amber dot** next to the name = you changed the module by hand. **Purple stripe** top-left = an added effect.
+- **Reset to auto** (in the module detail) brings back the automatic values; **Reset** for added effects.
 
 ### Controls
 
 - knobs: drag up/down, sliders: drag sideways,
 - **points in the EQ and reverb EQ graphs**: drag (sideways = frequency, up/down = level),
+- **Q (bandwidth) of a point**: drag while holding **Alt** (**Option** on Mac) – up = narrower,
+  down = wider; or use the **mouse wheel** over the point,
 - **double-click** a knob, slider or point to reset it,
 - every parameter can be automated in your DAW.
 
@@ -154,14 +165,16 @@ Drag the bottom-right corner to resize (60–150 %); the aspect ratio is kept.
 
 ## 6. Modules and parameters
 
-Signal flow:
+Default signal flow (change it by dragging the tiles):
 
 ```
-Input → EQ → De-esser → Compressor → Saturation → Stereo ─┬─ (dry) ──────────┬→ Output
-                                                          ├→ Delay ──────────┤
-                                                          └→ Reverb → EQ ────┘
-                                     Mix fit: measures the dry vocal and sends it to the beat track
+Input → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb → Output
+                                                         ↑
+           Mix fit measures the vocal here – before the first Delay or Reverb – and sends it to the beat track
 ```
+
+Delay and Reverb add echoes/reverb to the signal passing through them (the dry signal stays whole,
+Mix sets the effect level). With Reverb after Delay, the echoes get reverb too.
 
 In the tables: **S** = shown in Simple, **A** = Advanced only, **T** = on the tile.
 
@@ -181,11 +194,17 @@ The gate removes noise **between phrases** only, not under the singing.
 |---|---|---|---|---|
 | Mix | 0–100 % | 100 % | T | How strongly the whole EQ applies (0 % = flat). Low cut is not affected. |
 | Low cut | 20–300 Hz | 80 Hz | S | High-pass, 24 dB/oct. Point 1. |
-| Presence | −6 to +9 dB | 0 dB | S | Intelligibility (bell, Q 0.9). Point 3. |
-| Air | −3 to +9 dB | 0 dB | S | High shelf from 10 kHz. Point 4. |
-| Mud | −12 to +6 dB | 0 dB | A | Muddiness (bell, Q 1.0). Point 2. |
-| Mud freq | 150–800 Hz | 320 Hz | A | Frequency of the Mud band. |
-| Presence freq | 1.5–6 kHz | 3.2 kHz | A | Frequency of the Presence band. |
+| Presence | −36 to +36 dB | 0 dB | S | Intelligibility (bell). Point 3. |
+| Air | −36 to +36 dB | 0 dB | S | High shelf. Point 4. |
+| Mud | −36 to +36 dB | 0 dB | A | Muddiness (bell). Point 2. |
+| Mud freq | 60–1500 Hz | 320 Hz | A | Frequency of the Mud band. |
+| Presence freq | 0.8–9 kHz | 3.2 kHz | A | Frequency of the Presence band. |
+| Air freq | 3–18 kHz | 10 kHz | A | Where the Air shelf starts. |
+| Low cut Q | 0.4–2.5 | 0.71 | A | Resonance of the cut (0.71 = no bump). |
+| Mud Q / Presence Q | 0.2–12 | 1.0 / 0.9 | A | Bandwidth (low Q = wide, high Q = narrow). |
+| Air Q | 0.3–2.5 | 0.71 | A | Steepness of the shelf. |
+
+Band gains have no practical ceiling: ±36 dB.
 
 #### EQ graph and live spectrum
 
@@ -198,8 +217,11 @@ The gate removes noise **between phrases** only, not under the singing.
 | **Blue area – Boosted** | Where the EQ **actually turned the sound up**. |
 | **Tags** (e.g. "−2.9 dB @ 222 Hz") | The strongest cut and the strongest boost. |
 
-Dragging: **sideways** = frequency (point 4 Air has a fixed frequency), **up/down** = level
-(point 1 Low cut has frequency only). Double-click a point to reset it.
+Dragging: **sideways** = frequency, **up/down** = level (point 1 Low cut has frequency only).
+**Alt / Option + drag** (or the mouse wheel over a point) changes **Q** – the bandwidth, or the
+resonance for Low cut. While dragging or hovering, the point shows its frequency, gain and Q.
+Double-click a point to reset it. You can drag past the edge of the graph – **the graph's scale grows
+by itself** (±18 dB up to ±42 dB), so big boosts and cuts stay fully visible.
 The spectrum updates live (~30 times per second), has its own scale (−100 to −10 dB) and a +3 dB/oct tilt.
 
 ### De-esser
@@ -252,11 +274,14 @@ Tempo-synced ping-pong delay that ducks while you sing.
 | Damping | 0–100 % | 50 % | A | High-frequency damping of the tail. |
 | Low cut | 20–1000 Hz | 250 Hz | A, graph L | No reverb below this frequency (against mud). |
 | High cut | 1–20 kHz | 8 kHz | A, graph H | No reverb above this frequency (against hiss). |
-| Mid | −12 to +12 dB | 0 dB | A, graph M | Boost/cut of a middle band. |
+| Mid | −36 to +36 dB | 0 dB | A, graph M | Boost/cut of a middle band. |
 | Mid freq | 200 Hz – 5 kHz | 1 kHz | A, graph M | Frequency of the middle band. |
+| Low cut Q / High cut Q | 0.4–2.5 | 0.71 | A | Resonance of the cuts. |
+| Mid Q | 0.2–12 | 0.8 | A | Width of the middle band. |
 
 The **reverb EQ** decides which frequencies the space has – it shapes only the reverb, not the
-vocal. Drag the points **L** (Low cut), **M** (Mid – sideways and up/down) and **H** (High cut).
+vocal. Drag the points **L** (Low cut), **M** (Mid – sideways and up/down) and **H** (High cut);
+Alt/Option + drag changes Q.
 
 ### Stereo
 
@@ -274,10 +299,33 @@ See section 7.
 |---|---|---|---|---|
 | Mode | Sidechain / Frequency | Frequency | switch | **Frequency** – only the clashing frequencies duck. **Sidechain** – the whole beat ducks. |
 | Depth | 0–12 dB | 4 dB | S, T | Maximum reduction of the beat. |
-| Speed | 0–100 % | 50 % | S | Slow (30 / 400 ms) to fast (3 / 80 ms) ducking. |
+| Speed | 0–100 % | 50 % | S | How fast the beat ducks and comes back: slow (attack 180 ms, return 900 ms) to fast (50 / 300 ms). |
 | Focus low | 100–2000 Hz | 300 Hz | A | Lower edge of the ducking range. |
 | Focus high | 1–12 kHz | 5 kHz | A | Upper edge of the ducking range. |
 | Sensitivity | 0–100 % | 50 % | A | How quiet singing still triggers ducking. |
+
+### Added effects
+
+![An added EQ 2 in the chain](images/chain-en.png)
+
+**+ Add effect** (or **Duplicate** in the right-click menu) adds another effect to the chain. Up to
+**8 effects** can be added, any types and any number of each (e.g. two EQs and three compressors).
+Each has **its own settings**; the analysis and Style/Character never change it. Names are numbered
+in chain order: the first EQ added after the built-in one is **EQ 2**. **Duplicate** on a built-in
+module creates an added effect of the same type with the same sound (Stereo and Mix fit can't be duplicated).
+
+| Type | Parameters | On the tile |
+|---|---|---|
+| **EQ** | Low cut, 2 bell bands (frequency, gain ±36 dB, Q), high shelf (frequency, gain, Q), High cut, Mix. Graph with spectrum and points **L, 1, 2, 3, H**. | Mix |
+| **Gate** | Threshold (−90 = Off), Range (how far it turns down, 0–80 dB), Attack, Release, input Gain. | Threshold |
+| **Compressor** | Threshold, Ratio 1–20 : 1, Attack 0.1–100 ms, Release, Knee, Makeup, Mix (parallel compression). Shows GR. | Threshold |
+| **De-esser** | Amount, Frequency, Range (max. reduction). | Amount |
+| **Saturation** | Drive, Type Tube / Overdrive, Mix, Tone, Output. | Drive |
+| **Delay** | Mix, Time (tempo-synced), Feedback, Tone, Ducking, Ping-pong. | Mix |
+| **Reverb** | Mix, Size, Damping, Pre-delay, Low cut, High cut, Width. | Mix |
+
+Added effects are saved with the project (type, order and values) and can be automated: in the DAW
+they are called **FX 1 P1 … FX 8 P12** and show their values in real units (Hz, dB, ms).
 
 ### Output
 
@@ -300,6 +348,12 @@ A plugin on the vocal cannot change another track by itself, so Mix fit is set u
 3. In the vocal's VOCALIZER open **Mix fit** and pick that track under **Source**.
 4. Press play. The graph shows, for 8 bands, the vocal's activity (purple) and how many dB the
    beat is currently turned down (orange). The Link window shows the same on the beat side.
+
+**Smoothness:** the beat ducks slowly and softly, without jumps. The plugin follows the vocal's
+level over a longer window, holds through short gaps between syllables, blends each band with its
+neighbours (no sharp notch in one spot), and the beat's gain goes through two smoothing stages with a
+rate limit (max. ~25–60 dB/s down, ~10–25 dB/s back, depending on Speed). The beat never ducks more
+than **Depth**.
 
 All Mix fit settings (Mode, Depth, Speed, Focus, Sensitivity) live in the plugin **on the vocal**
 and can be automated. Turn the Link back into a normal VOCALIZER with **Switch back to vocal mode**.
@@ -367,6 +421,8 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 | DAW doesn't list the plugin | Check the VST3 folder and rescan plugins. |
 | Analysis stuck on "Waiting for audio" | Press play; the track must have signal above −80 dBFS. |
 | The Link is not under Source | Both instances must run in the same DAW process (section 7); the Link must be on (window "VOCALIZER Link"). |
+| Mix fit "pumps" | Lower **Speed** (slower, softer ducking) or **Depth**. |
+| The tiles don't fit | There is a scrollbar under the tiles; the mouse wheel scrolls the row too. |
 | Mix fit does nothing | Check the Mix fit switch on its tile, Depth > 0, and that both the beat and the vocal play. The green line above the graph shows the status. |
 | Word starts/ends get cut | Lower **Gate** or raise **Gate release**. |
 | Vocal sounds squashed | Lower the compressor **Amount** or **Auto amount**. |
@@ -376,9 +432,12 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 - VST3, 64-bit; Mac universal (arm64 + x86_64), Windows x64.
 - Mono or stereo in, stereo out.
 - Latency: a few samples (saturation oversampling), 0 in Link mode; compensated by the DAW.
-- Mix fit: 8 bands (180 Hz – 7.5 kHz), dynamic EQ on the beat; the vocal data is passed every
+- Mix fit: 8 bands (180 Hz – 7.5 kHz), dynamic EQ on the beat (overlapping bands, Q 1);
+  smoothing: 120–250 ms hold, two-stage attack/release, rate limit; the vocal data is passed every
   block (at most one audio block of delay).
-- State (parameters, analysis, style, language, units, Link mode and Source) is saved with the project.
+- Added effects: up to 8 slots; their saturation uses anti-aliasing (ADAA) without oversampling,
+  so adding them doesn't change the plugin's latency.
+- State (parameters, analysis, style, language, units, chain order, added effects, Link mode and Source) is saved with the project.
 - Built with JUCE 8.
 
 ### Planned

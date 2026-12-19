@@ -318,6 +318,49 @@ int main (int argc, char** argv)
         CHECK (sideLow < refLow - 1.0f, "Mix fit (Sidechain) turns the whole beat down");
         modeP->setValueNotifyingHost (modeP->convertTo0to1 (1.0f));
 
+        // smoothness: syllables (on/off every ~100 ms) must not make the beat jump in level
+        {
+            auto syl = makeVocal (sr, 6.0, -14.0f);
+            for (int i = 0; i < syl.getNumSamples(); ++i)
+            {
+                const double t = i / sr;
+                const float gate = std::fmod (t, 0.21) < 0.12 ? 1.0f : 0.05f;     // 120 ms syllable, 90 ms gap
+                for (int c = 0; c < 2; ++c) syl.setSample (c, i, syl.getSample (c, i) * gate);
+            }
+            auto bt = makeBeat (6.0);
+            MidiBuffer midi;
+            auto& sl = nv::link::Registry::get().slot (beat.getOwnSlot());
+            float prev = 0, maxStep = 0, maxRed = 0, ripple = 0;
+            std::vector<float> hist;
+            const float depth = voc.apvts.getRawParameterValue ("mf_depth")->load();
+            for (int pos = 0; pos + 512 <= syl.getNumSamples(); pos += 512)
+            {
+                AudioBuffer<float> vv (syl.getArrayOfWritePointers(), 2, pos, 512);
+                AudioBuffer<float> bb (bt.getArrayOfWritePointers(), 2, pos, 512);
+                voc.processBlock (vv, midi);
+                beat.processBlock (bb, midi);
+                float r = 0;
+                for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
+                if (pos > 0) maxStep = std::max (maxStep, std::abs (r - prev));
+                prev = r;
+                maxRed = std::max (maxRed, r);
+                const double t = pos / sr;
+                // ripple at the syllable rate: max - min over the last 250 ms, inside phrases
+                hist.push_back (r);
+                const size_t win = (size_t) (0.25 * sr / 512);
+                if (t > 1.0 && std::fmod (t, 3.0) > 0.8 && std::fmod (t, 3.0) < 2.3 && hist.size() > win)
+                {
+                    const auto mm = std::minmax_element (hist.end() - (long) win, hist.end());
+                    ripple = std::max (ripple, *mm.second - *mm.first);
+                }
+            }
+            std::cout << "      ducking smoothness: max step " << maxStep << " dB per 10.7 ms, max " << maxRed << " dB (depth " << depth
+                      << "), ripple at syllable rate " << ripple << " dB\n";
+            CHECK (maxStep < 0.7f, "Mix fit ducking moves smoothly (no jumps between blocks)");
+            CHECK (maxRed <= depth + 0.01f, "Mix fit never ducks more than Depth");
+            CHECK (ripple < 1.0f, "Mix fit holds a steady level through syllables (no pumping)");
+        }
+
         // state: link mode and target survive save/load
         MemoryBlock st;
         beat.getStateInformation (st);
@@ -325,6 +368,53 @@ int main (int argc, char** argv)
         beat2.setStateInformation (st.getData(), (int) st.getSize());
         CHECK (beat2.isLinkMode() && beat2.getLinkName() == "Beat bus", "Link mode and name restored");
         CHECK (allFinite (ducked) && allFinite (side), "Mix fit output finite");
+    }
+
+    // ---- extra effects: any type, any position, duplicates, state ----
+    {
+        VocalizerProcessor q;
+        q.setPlayConfigDetails (2, 2, sr, 256);
+        q.prepareToPlay (sr, 256);
+        std::vector<int> made;
+        for (int t = nv::FxEQ; t < nv::NumFxTypes; ++t) made.push_back (q.addEffect (t));
+        CHECK (std::find (made.begin(), made.end(), -1) == made.end() && q.getOrder().size() == 8 + 7, "every effect type can be added");
+        q.setSlotValue (made[0] - nv::slotItemBase, 2, 30.0f);            // extra EQ band 1: +30 dB (no limit)
+        CHECK (std::abs (q.getSlotValue (made[0] - nv::slotItemBase, 2) - 30.0f) < 0.1f, "extra EQ takes a +30 dB boost");
+        q.moveItem ((int) q.getOrder().size() - 1, 0);                    // reverb first
+        CHECK (q.getOrder().front() == made.back(), "an effect can be moved to the start of the chain");
+        auto out = runThrough (q, makeVocal (sr, 4.0, -24.0f), 256);
+        CHECK (allFinite (out) && out.getMagnitude (0, out.getNumSamples()) < 30.0f, "chain with every extra effect stays finite");
+
+        const int dupEq = q.duplicateItem (nv::EQ);
+        CHECK (dupEq >= nv::slotItemBase && std::abs (q.getSlotValue (dupEq - nv::slotItemBase, 1) - q.apvts.getRawParameterValue ("eq_mud_freq")->load()) < 1.0f,
+               "duplicating the core EQ copies its settings");
+        CHECK (q.addEffect (nv::FxGate) < 0, "slots are limited to 8 and refuse politely");
+        q.removeEffect (dupEq);
+        CHECK (std::find (q.getOrder().begin(), q.getOrder().end(), dupEq) == q.getOrder().end(), "an extra effect can be removed");
+        const int dupComp = q.duplicateItem (made[2]);
+        CHECK (dupComp >= 0 && std::abs (q.getSlotValue (dupComp - nv::slotItemBase, 0) - q.getSlotValue (made[2] - nv::slotItemBase, 0)) < 0.01f,
+               "duplicating an extra effect copies its settings");
+
+        MemoryBlock st;
+        q.getStateInformation (st);
+        VocalizerProcessor r;
+        r.setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (r.getOrder() == q.getOrder(), "chain order restored from the project");
+        CHECK (r.getSlotType (made[0] - nv::slotItemBase) == nv::FxEQ && std::abs (r.getSlotValue (made[0] - nv::slotItemBase, 2) - 30.0f) < 0.1f,
+               "extra effect types and values restored");
+        CHECK (r.apvts.getParameter (nv::slotParamId (made[0] - nv::slotItemBase, 2))->getCurrentValueAsText().contains ("30"),
+               "extra effect parameters show real units to the host");
+
+        // Q of the core EQ changes the sound; huge boosts stay finite
+        VocalizerProcessor a, b;
+        for (auto* x : { &a, &b }) { x->setPlayConfigDetails (2, 2, sr, 256); x->prepareToPlay (sr, 256); }
+        for (auto* x : { &a, &b })
+        {
+            auto* g = x->apvts.getParameter ("eq_mud"); g->setValueNotifyingHost (g->convertTo0to1 (24.0f));
+        }
+        auto* qp = b.apvts.getParameter ("eq_mud_q"); qp->setValueNotifyingHost (qp->convertTo0to1 (8.0f));
+        auto oa = runThrough (a, makeVocal (sr, 2.0, -30.0f), 256), ob = runThrough (b, makeVocal (sr, 2.0, -30.0f), 256);
+        CHECK (allFinite (oa) && allFinite (ob) && std::abs (rmsDb (oa) - rmsDb (ob)) > 0.5f, "EQ Q changes the sound (+24 dB boost, Q 1 vs 8)");
     }
 
     // ---- UI snapshots ----
@@ -338,6 +428,30 @@ int main (int argc, char** argv)
             runThrough (p, makeVocal (sr, 1.0, -26.0f), 512);   // so meters show something
             MessageManager::getInstance()->runDispatchLoopUntil (200);
             snapshot (*ed, outDir.getChildFile (name + ".png"));
+            // drag the Reverb tile to the front of the chain with the mouse
+            {
+                Component* tile = nullptr;
+                std::function<void (Component&)> findT = [&] (Component& c) { if (c.getComponentID() == "tile_" + String ((int) nv::Reverb)) tile = &c; for (auto* ch : c.getChildren()) findT (*ch); };
+                findT (*ed);
+                CHECK (tile != nullptr, "Reverb tile found");
+                if (tile != nullptr)
+                {
+                    auto src = Desktop::getInstance().getMainMouseSource();
+                    const Point<float> down (55, 30);
+                    auto tev = [&] (Point<float> pos)
+                    {
+                        return MouseEvent (src, pos, ModifierKeys (ModifierKeys::leftButtonModifier), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, tile, tile,
+                                           Time::getCurrentTime(), down, Time::getCurrentTime(), 1, true);
+                    };
+                    tile->mouseDown (tev (down));
+                    for (int k = 1; k <= 20; ++k) tile->mouseDrag (tev (down.translated (-120.0f * (float) k, 0)));
+                    tile->mouseUp (tev (down.translated (-2400, 0)));
+                    MessageManager::getInstance()->runDispatchLoopUntil (100);
+                    CHECK (p.getOrder().front() == nv::Reverb, "dragging a tile moves the effect in the chain");
+                    p.moveItem (0, (int) p.getOrder().size() - 1);
+                    MessageManager::getInstance()->runDispatchLoopUntil (50);
+                }
+            }
             p.editorBeingDeleted (ed.get());
         };
         auto ui = [&] (int lang, bool help, bool adv, int sel, int units)
@@ -354,6 +468,90 @@ int main (int argc, char** argv)
         shot ("ui_cz_sat_adv", 1200, [&] { ui (1, false, true, 4, 0); });
         shot ("ui_cz_reverb", 1200, [&] { ui (1, false, false, 6, 0); });
         shot ("ui_cz_mixfit_nolink", 1200, [&] { ui (1, false, false, 8, 0); });
+
+        // extra effects in the chain
+        const int xEq = p.addEffect (nv::FxEQ, 2);
+        const int xComp = p.addEffect (nv::FxComp);
+        const int xGate = p.addEffect (nv::FxGate, 0);
+        p.setSlotValue (xEq - nv::slotItemBase, 2, 22.0f);
+        p.setSlotValue (xEq - nv::slotItemBase, 3, 3.0f);
+        p.setSlotValue (xEq - nv::slotItemBase, 0, 150.0f);
+        p.setSlotValue (xEq - nv::slotItemBase, 5, -9.0f);
+        shot ("ui_cz_extra_eq", 1200, [&] { ui (1, false, false, xEq, 0); });
+        shot ("ui_en_extra_eq_adv", 1200, [&] { ui (0, false, true, xEq, 0); });
+        shot ("ui_cz_extra_comp_adv", 1200, [&] { ui (1, false, true, xComp, 0); });
+        shot ("ui_cz_extra_help", 1200, [&] { ui (1, true, false, xGate, 0); });
+        shot ("ui_cz_eq_adv", 1200, [&] { ui (1, false, true, 1, 0); });
+
+        // drive the EQ points like a mouse: plain drag = gain, Alt/Option + drag = Q, wheel = Q
+        {
+            ui (1, false, false, 1, 0);
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditorIfNeeded());
+            ed->setSize (1200, 760);
+            MessageManager::getInstance()->runDispatchLoopUntil (120);
+            Component* detail = nullptr;
+            std::function<void (Component&)> find = [&] (Component& c) { if (c.getComponentID() == "detail") detail = &c; for (auto* ch : c.getChildren()) find (*ch); };
+            find (*ed);
+            if (detail != nullptr) detail->repaint();
+            (void) detail->createComponentSnapshot (detail->getLocalBounds());   // paints -> node positions
+            StringArray pts; pts.addTokens (detail->getProperties()["nodes"].toString(), ";", "");
+            CHECK (detail != nullptr && pts.size() >= 4, "EQ graph exposes its 4 points");
+            if (detail != nullptr && pts.size() >= 4)
+            {
+                StringArray xy; xy.addTokens (pts[1], " ", "");                // point 2 = Mud
+                const Point<float> at (xy[0].getFloatValue(), xy[1].getFloatValue());
+                auto src = Desktop::getInstance().getMainMouseSource();
+                auto ev = [&] (Point<float> pos, ModifierKeys mods)
+                {
+                    return MouseEvent (src, pos, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, detail, detail, Time::getCurrentTime(), at, Time::getCurrentTime(), 1, true);
+                };
+                auto get = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+                const float q0 = get ("eq_mud_q"), g0 = get ("eq_mud"), f0 = get ("eq_mud_freq");
+                const auto alt = ModifierKeys (ModifierKeys::altModifier | ModifierKeys::leftButtonModifier);
+                detail->mouseDown (ev (at, alt));
+                detail->mouseDrag (ev (at.translated (0, -45), alt));
+                detail->mouseUp (ev (at.translated (0, -45), alt));
+                const float q1 = get ("eq_mud_q");
+                std::cout << "      alt-drag: Q " << q0 << " -> " << q1 << ", gain " << g0 << " -> " << get ("eq_mud") << ", freq " << f0 << " -> " << get ("eq_mud_freq") << "\n";
+                CHECK (std::abs (q1 / q0 - 2.0f) < 0.1f && std::abs (get ("eq_mud") - g0) < 0.01f && std::abs (get ("eq_mud_freq") - f0) < 0.5f,
+                       "Alt/Option + drag on an EQ point changes only its Q");
+                detail->createComponentSnapshot (detail->getLocalBounds());
+                const auto plain = ModifierKeys (ModifierKeys::leftButtonModifier);
+                detail->mouseDown (ev (at, plain));
+                detail->mouseDrag (ev (at.translated (0, -60), plain));
+                detail->mouseUp (ev (at.translated (0, -60), plain));
+                CHECK (get ("eq_mud") > g0 + 3.0f && std::abs (get ("eq_mud_q") - q1) < 0.001f, "plain drag up raises the gain and keeps Q");
+                // keep dragging far above the graph: no fixed limit until the parameter range
+                auto nodeAt = [&] (int i)
+                {
+                    detail->createComponentSnapshot (detail->getLocalBounds());
+                    StringArray ps; ps.addTokens (detail->getProperties()["nodes"].toString(), ";", "");
+                    StringArray c; c.addTokens (ps[i], " ", "");
+                    return Point<float> (c[0].getFloatValue(), c[1].getFloatValue());
+                };
+                for (int k = 0; k < 3; ++k)
+                {
+                    const auto here = nodeAt (1);
+                    detail->mouseDown (ev (here, plain));
+                    detail->mouseDrag (ev (here.translated (0, -400), plain));
+                    detail->mouseUp (ev (here.translated (0, -400), plain));
+                }
+                std::cout << "      big drag: mud gain " << get ("eq_mud") << " dB\n";
+                CHECK (get ("eq_mud") > 30.0f, "EQ points go beyond the old +-15 dB view (boost up to +36 dB)");
+                detail->createComponentSnapshot (detail->getLocalBounds());
+                snapshot (*ed, outDir.getChildFile ("ui_cz_eq_big_boost.png"));
+                MouseWheelDetails w { 0.0f, 0.25f, false, false, false };
+                const float qBefore = get ("eq_mud_q");
+                StringArray pts2; pts2.addTokens (detail->getProperties()["nodes"].toString(), ";", "");
+                StringArray xy2; xy2.addTokens (pts2[1], " ", "");
+                const Point<float> at2 (xy2[0].getFloatValue(), xy2[1].getFloatValue());
+                detail->mouseWheelMove (ev (at2, ModifierKeys()), w);
+                CHECK (get ("eq_mud_q") > qBefore * 1.2f, "mouse wheel over a point changes its Q");
+                for (auto* id : { "eq_mud", "eq_mud_q" })
+                    if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
+            }
+            p.editorBeingDeleted (ed.get());
+        }
 
         // Mix fit with a live link
         {

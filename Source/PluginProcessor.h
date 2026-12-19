@@ -38,7 +38,21 @@ public:
     void setStateInformation (const void*, int) override;
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter (nv::id::bypass); }
 
+    // type of every extra effect slot (declared before apvts: the parameter texts read it)
+    std::array<std::atomic<int>, nv::numSlots> slotTypes {};
     juce::AudioProcessorValueTreeState apvts;
+
+    // ---------- chain order and extra effects (message thread) ----------
+    const std::vector<int>& getOrder() const { return order; }
+    int getSlotType (int slot) const { return slotTypes[(size_t) slot].load(); }
+    int addEffect (int type, int insertAt = -1);          // returns the item id, or -1 when all slots are used
+    int duplicateItem (int item);                         // copies a core module or an extra effect, placed right after it
+    void removeEffect (int item);
+    void moveItem (int fromIndex, int toIndex);           // positions in getOrder()
+    void resetEffect (int item);
+    float getSlotValue (int slot, int index) const;       // real units
+    void setSlotValue (int slot, int index, float value); // real units
+    std::function<void()> onOrderChanged;                 // editor hook
 
     // ---------- analysis (call from the message thread) ----------
     enum class CaptureState { Idle, Capturing, Analysing };
@@ -88,7 +102,15 @@ private:
     void setParam (const juce::String& id, float value);
     float getParam (const juce::String& id) const;
 
-    struct Raw { std::atomic<float>* p[64] {}; } raw;
+    struct Raw { std::atomic<float>* p[80] {}; } raw;
+    std::atomic<float>* slotRaw[nv::numSlots][nv::slotParams] {};
+    std::atomic<float>* slotOnRaw[nv::numSlots] {};
+    std::vector<int> order;
+    struct OrderBuf { int count = 0; int items[nv::maxOrder] {}; };
+    OrderBuf orderBufs[2];
+    std::atomic<int> orderActive { 0 };
+    void publishOrder();
+    void setSlotTypeInternal (int slot, int type, bool loadDefaults);
     std::atomic<float>* onFlags[nv::NumModules] {};
     std::atomic<float>* pOut = nullptr;
     nv::dsp::Settings settings;

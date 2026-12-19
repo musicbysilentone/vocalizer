@@ -142,6 +142,19 @@ public:
         g.strokePath (arrow, juce::PathStrokeType (1.5f));
     }
 
+    void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int w, int h, bool vertical,
+                        int thumbStart, int thumbSize, bool over, bool down) override
+    {
+        auto track = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (vertical ? 2.0f : 0.0f, vertical ? 0.0f : 2.0f);
+        g.setColour (col::borderDim);
+        g.fillRoundedRectangle (track, 2.0f);
+        auto thumb = vertical ? juce::Rectangle<float> (track.getX(), (float) thumbStart, track.getWidth(), (float) thumbSize)
+                              : juce::Rectangle<float> ((float) thumbStart, track.getY(), (float) thumbSize, track.getHeight());
+        g.setColour ((over || down) ? col::accentLt : col::accent.withAlpha (0.75f));
+        g.fillRoundedRectangle (thumb, 2.0f);
+    }
+    int getMinimumScrollbarThumbSize (juce::ScrollBar&) override { return 40; }
+
     juce::Font getComboBoxFont (juce::ComboBox&) override { return sans (13.0f); }
     juce::Font getPopupMenuFont() override { return sans (13.0f); }
 

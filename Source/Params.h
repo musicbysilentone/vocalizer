@@ -7,7 +7,7 @@ namespace nv
 
     enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, MixFit, NumModules };
 
-    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction };
+    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction, Q };
 
     struct ParamDef
     {
@@ -49,7 +49,29 @@ namespace nv
     inline constexpr float delayBeats[] = { 1.0f, 0.75f, 0.5f, 0.25f, 1.5f, 2.0f };
     inline constexpr const char* delayNames[] = { "1/4", "1/8 D", "1/8", "1/16", "1/4 D", "1/2" };
 
-    juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    // ---------- extra effects (added by the user, any number of each type, any position) ----------
+    inline constexpr int numSlots = 8;        // extra effect slots
+    inline constexpr int slotParams = 12;     // generic 0..1 parameters per slot, meaning depends on the type
+    enum FxType { FxNone = 0, FxEQ, FxGate, FxComp, FxDeEss, FxSat, FxDelay, FxReverb, NumFxTypes };
+    struct FxTypeSpec
+    {
+        const char* en; const char* cz;
+        std::vector<ParamDef> params;          // id = pseudo id (used for formatting only)
+        int tileParam;                         // knob on the tile
+        int helpModule;                        // core module whose help text fits
+    };
+    const FxTypeSpec& fxSpec (int type);
+    juce::String slotParamId (int slot, int index);   // "x1_p0"
+    juce::String slotOnId (int slot);                 // "x1_on"
+    float fxToValue (const ParamDef& d, float norm);  // 0..1 -> real value
+    float fxToNorm (const ParamDef& d, float value);
+    juce::NormalisableRange<float> rangeOf (const ParamDef& d);
+
+    // Item ids of the processing order: core modules 0..Stereo, extra slot k = slotItemBase + k
+    inline constexpr int slotItemBase = 16;
+    inline constexpr int maxOrder = 24;
+
+    juce::AudioProcessorValueTreeState::ParameterLayout createLayout (std::array<std::atomic<int>, numSlots>* slotTypes);
 
     // ---------- translated texts ----------
     struct ModuleText { const char* name; const char* shortText; const char* what; const char* tip; };

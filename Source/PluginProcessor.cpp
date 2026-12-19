@@ -10,6 +10,9 @@ const Binding bindings[] = {
     { "in_gain", &dsp::Settings::inGain },     { "in_gate", &dsp::Settings::gate },        { "in_gate_rel", &dsp::Settings::gateRel },
     { "eq_mix", &dsp::Settings::eqMix },       { "eq_lowcut", &dsp::Settings::lowCut },   { "eq_pres", &dsp::Settings::pres },        { "eq_air", &dsp::Settings::air },
     { "eq_mud", &dsp::Settings::mud },         { "eq_mud_freq", &dsp::Settings::mudFreq }, { "eq_pres_freq", &dsp::Settings::presFreq },
+    { "eq_air_freq", &dsp::Settings::airFreq }, { "eq_lowcut_q", &dsp::Settings::lowCutQ }, { "eq_mud_q", &dsp::Settings::mudQ },
+    { "eq_pres_q", &dsp::Settings::presQ },    { "eq_air_q", &dsp::Settings::airQ },
+    { "rv_lowcut_q", &dsp::Settings::rvLowcutQ }, { "rv_mid_q", &dsp::Settings::rvMidQ }, { "rv_highcut_q", &dsp::Settings::rvHighcutQ },
     { "ds_amount", &dsp::Settings::dsAmount }, { "ds_freq", &dsp::Settings::dsFreq },
     { "cp_amount", &dsp::Settings::cpAmount }, { "cp_speed", &dsp::Settings::cpSpeed },   { "cp_makeup", &dsp::Settings::cpMakeup },
     { "st_drive", &dsp::Settings::stDrive },   { "st_mix", &dsp::Settings::stMix },        { "st_tone", &dsp::Settings::stTone },    { "st_type", &dsp::Settings::stType },
@@ -29,9 +32,20 @@ VocalizerProcessor::VocalizerProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "Params", createLayout())
+      apvts (*this, nullptr, "Params", createLayout (&slotTypes))
 {
-    jassert (numBindings <= 64);
+    jassert (numBindings <= 80);
+    for (int k = 0; k < numSlots; ++k)
+    {
+        slotOnRaw[k] = apvts.getRawParameterValue (slotOnId (k));
+        for (int j = 0; j < slotParams; ++j) slotRaw[k][j] = apvts.getRawParameterValue (slotParamId (k, j));
+    }
+    {
+        int tmp[maxOrder]; int cnt = 0;
+        dsp::defaultOrder (tmp, cnt);
+        order.assign (tmp, tmp + cnt);
+        publishOrder();
+    }
     for (int i = 0; i < numBindings; ++i)
     {
         raw.p[i] = apvts.getRawParameterValue (bindings[i].id);
@@ -158,6 +172,21 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     for (int m = 0; m < NumModules; ++m)
         settings.on[m] = onFlags[m]->load() > 0.5f;
     settings.outGain = pOut->load();
+    {
+        const auto& ob = orderBufs[orderActive.load (std::memory_order_acquire)];
+        settings.orderCount = ob.count;
+        std::copy (ob.items, ob.items + ob.count, settings.order);
+    }
+    for (int k = 0; k < numSlots; ++k)
+    {
+        const int t = slotTypes[(size_t) k].load();
+        settings.slotType[k] = t;
+        settings.slotOn[k] = slotOnRaw[k]->load() > 0.5f;
+        if (t == FxNone) continue;
+        const auto& sp = fxSpec (t);
+        for (int j = 0; j < (int) sp.params.size(); ++j)
+            settings.slotVal[k][j] = fxToValue (sp.params[(size_t) j], slotRaw[k][j]->load());
+    }
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
             if (auto bpm = pos->getBpm())
@@ -485,6 +514,17 @@ void VocalizerProcessor::getStateInformation (juce::MemoryBlock& dest)
     lk.setProperty ("target", targetLinkName, nullptr);
     root.appendChild (lk, nullptr);
 
+    juce::ValueTree chainTree ("Chain");
+    {
+        juce::StringArray ord;
+        for (int it : order) ord.add (juce::String (it));
+        chainTree.setProperty ("order", ord.joinIntoString (","), nullptr);
+        juce::StringArray types;
+        for (int k = 0; k < numSlots; ++k) types.add (juce::String (slotTypes[(size_t) k].load()));
+        chainTree.setProperty ("types", types.joinIntoString (","), nullptr);
+    }
+    root.appendChild (chainTree, nullptr);
+
     juce::ValueTree ui ("UI");
     for (auto key : { "lang", "advanced", "skipped", "selected", "units" })
         ui.setProperty (key, uiState.getProperty (key), nullptr);
@@ -500,6 +540,34 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr) return;
     auto root = juce::ValueTree::fromXml (*xml);
     if (! root.hasType ("VOCALIZER")) return;
+
+    // extra effects first: the parameter texts depend on the slot types
+    {
+        auto chainTree = root.getChildWithName ("Chain");
+        juce::StringArray types, ord;
+        types.addTokens (chainTree.getProperty ("types", "").toString(), ",", "");
+        for (int k = 0; k < numSlots; ++k)
+            slotTypes[(size_t) k].store (juce::jlimit (0, NumFxTypes - 1, k < types.size() ? types[k].getIntValue() : 0));
+        ord.addTokens (chainTree.getProperty ("order", "").toString(), ",", "");
+        std::vector<int> o;
+        bool seen[slotItemBase + numSlots] {};
+        for (auto& t : ord)
+        {
+            const int it = t.getIntValue();
+            const bool core = it >= Input && it <= Stereo;
+            const bool slot = it >= slotItemBase && it < slotItemBase + numSlots && slotTypes[(size_t) (it - slotItemBase)].load() != FxNone;
+            if ((core || slot) && ! seen[it] && (int) o.size() < maxOrder) { o.push_back (it); seen[it] = true; }
+        }
+        // anything missing (old projects): core modules in the default order, then extra slots
+        int def[maxOrder]; int cnt = 0;
+        dsp::defaultOrder (def, cnt);
+        for (int i = 0; i < cnt; ++i)
+            if (! seen[def[i]]) { o.push_back (def[i]); seen[def[i]] = true; }
+        for (int k = 0; k < numSlots; ++k)
+            if (slotTypes[(size_t) k].load() != FxNone && ! seen[slotItemBase + k]) o.push_back (slotItemBase + k);
+        order = o;
+        publishOrder();
+    }
 
     ignoreAutoChanges = true;
     if (auto params = root.getChildWithName (apvts.state.getType()); params.isValid())
@@ -529,6 +597,153 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
         refreshLinkTarget();
     }
     uiState.setProperty ("autoApplied", (int) juce::Time::getMillisecondCounter(), nullptr);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Chain order and extra effects
+// ------------------------------------------------------------------------------------------------
+void VocalizerProcessor::publishOrder()
+{
+    const int next = 1 - orderActive.load();
+    auto& b = orderBufs[next];
+    b.count = std::min ((int) order.size(), maxOrder);
+    for (int i = 0; i < b.count; ++i) b.items[i] = order[(size_t) i];
+    orderActive.store (next, std::memory_order_release);
+    uiState.setProperty ("orderChanged", (int) juce::Time::getMillisecondCounter() ^ (int) order.size() << 24, nullptr);
+    if (onOrderChanged) onOrderChanged();
+}
+
+float VocalizerProcessor::getSlotValue (int slot, int index) const
+{
+    const auto& sp = fxSpec (slotTypes[(size_t) slot].load());
+    if (index < 0 || index >= (int) sp.params.size()) return 0;
+    return fxToValue (sp.params[(size_t) index], slotRaw[slot][index]->load());
+}
+
+void VocalizerProcessor::setSlotValue (int slot, int index, float value)
+{
+    const auto& sp = fxSpec (slotTypes[(size_t) slot].load());
+    if (index < 0 || index >= (int) sp.params.size()) return;
+    if (auto* prm = apvts.getParameter (slotParamId (slot, index)))
+        prm->setValueNotifyingHost (fxToNorm (sp.params[(size_t) index], value));
+}
+
+void VocalizerProcessor::setSlotTypeInternal (int slot, int type, bool loadDefaults)
+{
+    slotTypes[(size_t) slot].store (type);
+    if (! loadDefaults) return;
+    const auto& sp = fxSpec (type);
+    for (int j = 0; j < slotParams; ++j)
+        if (auto* prm = apvts.getParameter (slotParamId (slot, j)))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (j < (int) sp.params.size() ? fxToNorm (sp.params[(size_t) j], sp.params[(size_t) j].def) : 0.0f);
+            prm->endChangeGesture();
+        }
+    if (auto* on = apvts.getParameter (slotOnId (slot)))
+    {
+        on->beginChangeGesture(); on->setValueNotifyingHost (1.0f); on->endChangeGesture();
+    }
+}
+
+int VocalizerProcessor::addEffect (int type, int insertAt)
+{
+    if (type <= FxNone || type >= NumFxTypes || (int) order.size() >= maxOrder) return -1;
+    for (int k = 0; k < numSlots; ++k)
+        if (slotTypes[(size_t) k].load() == FxNone)
+        {
+            setSlotTypeInternal (k, type, true);
+            const int item = slotItemBase + k;
+            if (insertAt < 0 || insertAt > (int) order.size()) order.push_back (item);
+            else order.insert (order.begin() + insertAt, item);
+            publishOrder();
+            return item;
+        }
+    return -1;
+}
+
+int VocalizerProcessor::duplicateItem (int item)
+{
+    const auto pos = std::find (order.begin(), order.end(), item);
+    if (pos == order.end()) return -1;
+    const int at = (int) (pos - order.begin()) + 1;
+
+    if (item >= slotItemBase)
+    {
+        const int src = item - slotItemBase;
+        const int type = slotTypes[(size_t) src].load();
+        const int made = addEffect (type, at);
+        if (made < 0) return -1;
+        const int dst = made - slotItemBase;
+        for (int j = 0; j < slotParams; ++j)
+            if (auto* prm = apvts.getParameter (slotParamId (dst, j)))
+                prm->setValueNotifyingHost (slotRaw[src][j]->load());
+        if (auto* on = apvts.getParameter (slotOnId (dst))) on->setValueNotifyingHost (slotOnRaw[src]->load());
+        return made;
+    }
+
+    // core module -> an extra effect of the same kind with the same sound
+    auto g = [this] (const char* pid) { return getParam (pid); };
+    int type = FxNone;
+    std::vector<std::pair<int, float>> vals;
+    switch (item)
+    {
+        case EQ:
+            type = FxEQ;
+            vals = { { 0, g ("eq_lowcut") }, { 1, g ("eq_mud_freq") }, { 2, g ("eq_mud") }, { 3, g ("eq_mud_q") },
+                     { 4, g ("eq_pres_freq") }, { 5, g ("eq_pres") }, { 6, g ("eq_pres_q") },
+                     { 7, g ("eq_air_freq") }, { 8, g ("eq_air") }, { 9, g ("eq_air_q") }, { 11, g ("eq_mix") } };
+            break;
+        case Input:
+            type = FxGate;
+            vals = { { 0, g ("in_gate") }, { 1, 30.0f }, { 3, g ("in_gate_rel") }, { 4, g ("in_gain") } };
+            break;
+        case Comp:
+        {
+            type = FxComp;
+            const float a = g ("cp_amount"), sp = g ("cp_speed");
+            vals = { { 0, -10.0f - a * 22.0f }, { 1, 1.5f + a * 4.5f }, { 2, juce::jmap (sp, 25.0f, 2.0f) }, { 3, juce::jmap (sp, 300.0f, 50.0f) },
+                     { 4, 6.0f }, { 5, 0.5f * std::max (0.0f, -10.0f + 10.0f + a * 22.0f) * (1.0f - 1.0f / (1.5f + a * 4.5f)) + g ("cp_makeup") } };
+            break;
+        }
+        case DeEss:  type = FxDeEss;  vals = { { 0, g ("ds_amount") }, { 1, g ("ds_freq") }, { 2, 2.0f + g ("ds_amount") * 12.0f } }; break;
+        case Sat:    type = FxSat;    vals = { { 0, g ("st_drive") }, { 1, g ("st_type") }, { 2, g ("st_mix") }, { 3, g ("st_tone") } }; break;
+        case Delay:  type = FxDelay;  vals = { { 0, g ("dl_mix") }, { 1, g ("dl_time") }, { 2, g ("dl_fb") }, { 3, g ("dl_tone") }, { 4, g ("dl_duck") } }; break;
+        case Reverb: type = FxReverb; vals = { { 0, g ("rv_mix") }, { 1, g ("rv_size") }, { 2, g ("rv_damp") }, { 3, g ("rv_predelay") },
+                                               { 4, g ("rv_lowcut") }, { 5, g ("rv_highcut") } }; break;
+        default: return -1;   // Stereo / Mix fit have no extra version
+    }
+    const int made = addEffect (type, at);
+    if (made < 0) return -1;
+    for (auto& [j, v] : vals) setSlotValue (made - slotItemBase, j, v);
+    return made;
+}
+
+void VocalizerProcessor::removeEffect (int item)
+{
+    if (item < slotItemBase || item >= slotItemBase + numSlots) return;
+    order.erase (std::remove (order.begin(), order.end(), item), order.end());
+    publishOrder();
+    slotTypes[(size_t) (item - slotItemBase)].store (FxNone);
+    if ((int) uiState.getProperty ("selected", (int) EQ) == item) uiState.setProperty ("selected", (int) EQ, nullptr);
+}
+
+void VocalizerProcessor::moveItem (int fromIndex, int toIndex)
+{
+    const int n = (int) order.size();
+    if (fromIndex < 0 || fromIndex >= n) return;
+    toIndex = juce::jlimit (0, n - 1, toIndex);
+    if (fromIndex == toIndex) return;
+    const int it = order[(size_t) fromIndex];
+    order.erase (order.begin() + fromIndex);
+    order.insert (order.begin() + toIndex, it);
+    publishOrder();
+}
+
+void VocalizerProcessor::resetEffect (int item)
+{
+    if (item >= slotItemBase && item < slotItemBase + numSlots)
+        setSlotTypeInternal (item - slotItemBase, slotTypes[(size_t) (item - slotItemBase)].load(), true);
 }
 
 juce::AudioProcessorEditor* VocalizerProcessor::createEditor() { return new VocalizerEditor (*this); }

@@ -182,7 +182,7 @@ struct AudioTap
         for (int i = 0; i < count; ++i)
             dest[i] = buf[(size_t) ((w - count + i + size) & (size - 1))];
     }
-    std::array<float, size> buf {};
+    std::vector<float> buf = std::vector<float> ((size_t) size, 0.0f);   // heap: many taps exist
     std::atomic<int> write { 0 };
 };
 
@@ -192,16 +192,294 @@ struct Settings
     bool on[NumModules] {};
     float inGain = 0, gate = -80, gateRel = 80;
     float eqMix = 1, lowCut = 80, pres = 0, presFreq = 3200, air = 0, mud = 0, mudFreq = 320;
+    float airFreq = 10000, lowCutQ = 0.7071f, mudQ = 1.0f, presQ = 0.9f, airQ = 0.7071f;
     float dsAmount = 0.4f, dsFreq = 6500;
     float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0;
     float stDrive = 0.2f, stMix = 0.5f, stTone = 0, stType = 0;
     float dlMix = 0.1f, dlTime = 1, dlFb = 0.25f, dlDuck = 6, dlTone = 4000;
     float rvMix = 0.12f, rvSize = 0.5f, rvPredelay = 25, rvDamp = 0.5f;
     float rvLowcut = 250, rvHighcut = 8000, rvMid = 0, rvMidFreq = 1000;
+    float rvLowcutQ = 0.7071f, rvMidQ = 0.8f, rvHighcutQ = 0.7071f;
     float mfDepth = 4, mfSpeed = 0.5f, mfMode = 1, mfLo = 300, mfHi = 5000, mfSens = 0.5f;
     float swWidth = 1.1f, swDouble = 0.12f, swMono = 120;
     float outGain = 0;
     double bpm = 120;
+
+    // processing order: core modules (Input..Stereo) and extra slots (slotItemBase + k)
+    int orderCount = 0;
+    int order[maxOrder] {};
+    // extra effect slots (values already converted to real units)
+    int slotType[numSlots] {};
+    bool slotOn[numSlots] {};
+    float slotVal[numSlots][slotParams] {};
+};
+
+inline void defaultOrder (int* order, int& count)
+{
+    const int def[] = { Input, EQ, DeEss, Comp, Sat, Stereo, Delay, Reverb };
+    count = 0;
+    for (int m : def) order[count++] = m;
+}
+
+// ------------------------------------------------------------------------------------------------
+// tanh with first-order antiderivative anti-aliasing (for the extra saturation slots, no oversampling)
+// ------------------------------------------------------------------------------------------------
+struct AdaaTanh
+{
+    float x1 = 0;
+    static double logCosh (double x) { const double a = std::abs (x); return a + std::log1p (std::exp (-2.0 * a)) - 0.6931471805599453; }
+    float process (float x)
+    {
+        const double d = (double) x - (double) x1;
+        float y;
+        if (std::abs (d) < 1.0e-4) y = std::tanh (0.5f * (x + x1));
+        else y = (float) ((logCosh (x) - logCosh (x1)) / d);
+        x1 = x;
+        return y;
+    }
+    void reset() { x1 = 0; }
+};
+
+// ------------------------------------------------------------------------------------------------
+// One extra effect slot. Allocates everything any type needs in prepare(), so the type can change
+// on the audio thread without allocating.
+// ------------------------------------------------------------------------------------------------
+class FxUnit
+{
+public:
+    AudioTap tapPre, tapPost;                 // spectrum (EQ type)
+    std::atomic<float> gr { 0.0f };           // gain reduction readout (dynamics types)
+
+    void prepare (double sampleRate, int maxBlock)
+    {
+        sr = sampleRate;
+        for (auto& d : dl) d.prepare ((int) (sr * 3.2));
+        for (auto& d : pd) d.prepare ((int) (sr * 0.15));
+        juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, 2 };
+        reverb.prepare (spec);
+        wet.setSize (2, maxBlock);
+        dlSamples.reset (sr, 0.25);
+        gainSm.reset (sr, 0.03);
+        reset();
+    }
+
+    void reset()
+    {
+        for (auto& c : eq) for (auto& b : c) b.reset();
+        for (auto& b : tone) b.reset();
+        for (auto& b : dsSplit) b.reset();
+        dsDetect.reset();
+        for (auto& a : sat) a.reset();
+        env.reset(); envDuck.reset();
+        for (auto& d : dl) d.reset();
+        for (auto& d : pd) d.reset();
+        for (auto& b : rvF) for (auto& f : b) f.reset();
+        reverb.reset();
+        gateGain = 1; compDb = 0;
+        gainSm.setCurrentAndTargetValue (1.0f);
+        gr.store (0);
+    }
+
+    void process (float* L, float* R, int n, int type, const float* v, double bpm)
+    {
+        if (type != lastType) { reset(); lastType = type; }
+        switch (type)
+        {
+            case FxEQ:     doEq (L, R, n, v); break;
+            case FxGate:   doGate (L, R, n, v); break;
+            case FxComp:   doComp (L, R, n, v); break;
+            case FxDeEss:  doDeEss (L, R, n, v); break;
+            case FxSat:    doSat (L, R, n, v); break;
+            case FxDelay:  doDelay (L, R, n, v, bpm); break;
+            case FxReverb: doReverb (L, R, n, v); break;
+            default: break;
+        }
+    }
+
+    // filters of the EQ type at a given rate (used by the UI to draw the curve)
+    static void eqFilters (double rate, const float* v, Biquad* f /* 6 */)
+    {
+        const float mix = v[11];
+        f[0].highpass (rate, v[0], 0.7071);
+        f[1].peak (rate, v[1], v[3], v[2] * mix);
+        f[2].peak (rate, v[4], v[6], v[5] * mix);
+        f[3].highShelf (rate, v[7], v[8] * mix, v[9]);
+        f[4].lowpass (rate, v[10], 0.7071);
+        f[5] = Biquad();
+    }
+
+private:
+    void doEq (float* L, float* R, int n, const float* v)
+    {
+        tapPre.push (L, R, n);
+        for (int c = 0; c < 2; ++c) eqFilters (sr, v, eq[c]);
+        const bool lc = v[0] > 20.5f, hc = v[10] < 19900.0f;
+        for (int c = 0; c < 2; ++c)
+        {
+            auto* x = c == 0 ? L : R;
+            auto* f = eq[c];
+            for (int i = 0; i < n; ++i)
+            {
+                float y = x[i];
+                if (lc) y = f[0].process (y);
+                y = f[3].process (f[2].process (f[1].process (y)));
+                if (hc) y = f[4].process (y);
+                x[i] = y;
+            }
+        }
+        tapPost.push (L, R, n);
+    }
+
+    void doGate (float* L, float* R, int n, const float* v)
+    {
+        const float thr = dbToGain (v[0]);
+        const float floorG = dbToGain (-v[1]);
+        const bool active = v[0] > -89.5f;
+        env.setTimes (sr, 1.0f, 30.0f);
+        const float aCo = std::exp (-1.0f / (float) (sr * v[2] * 0.001)), rCo = std::exp (-1.0f / (float) (sr * v[3] * 0.001));
+        gainSm.setTargetValue (dbToGain (v[4]));
+        float minG = 1;
+        for (int i = 0; i < n; ++i)
+        {
+            const float pre = gainSm.getNextValue();
+            L[i] *= pre; R[i] *= pre;
+            const float e = env.process (0.5f * (std::abs (L[i]) + std::abs (R[i])));
+            const float target = ! active || e > thr ? 1.0f : floorG;
+            gateGain = target > gateGain ? aCo * gateGain + (1 - aCo) * target : rCo * gateGain + (1 - rCo) * target;
+            minG = std::min (minG, gateGain);
+            L[i] *= gateGain; R[i] *= gateGain;
+        }
+        gr.store (-gainToDb (minG));
+    }
+
+    void doComp (float* L, float* R, int n, const float* v)
+    {
+        const float thr = v[0], ratio = std::max (1.0f, v[1]), knee = v[4], mix = v[6];
+        const float aCo = std::exp (-1.0f / (float) (sr * v[2] * 0.001)), rCo = std::exp (-1.0f / (float) (sr * v[3] * 0.001));
+        const float makeup = dbToGain (v[5]);
+        float maxGr = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const float lvl = gainToDb (std::max (std::abs (L[i]), std::abs (R[i])));
+            const float over = lvl - thr;
+            float tgt = 0;
+            if (over > knee * 0.5f) tgt = over * (1.0f - 1.0f / ratio);
+            else if (knee > 0.01f && over > -knee * 0.5f) { const float t = over + knee * 0.5f; tgt = (1.0f - 1.0f / ratio) * t * t / (2 * knee); }
+            compDb = tgt > compDb ? aCo * compDb + (1 - aCo) * tgt : rCo * compDb + (1 - rCo) * tgt;
+            maxGr = std::max (maxGr, compDb);
+            const float g = dbToGain (-compDb) * makeup;
+            const float k = 1.0f - mix + mix * g;
+            L[i] *= k; R[i] *= k;
+        }
+        gr.store (maxGr);
+    }
+
+    void doDeEss (float* L, float* R, int n, const float* v)
+    {
+        if (v[0] < 0.001f) { gr.store (0); return; }
+        dsDetect.bandpass (sr, v[1], 1.4);
+        for (auto& b : dsSplit) b.highpass (sr, v[1] * 0.7, 0.7071);
+        env.setTimes (sr, 0.5f, 60.0f);
+        const float thrDb = -12.0f - v[0] * 26.0f, maxRed = v[2];
+        float maxGr = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const float det = env.process (dsDetect.process (0.5f * (L[i] + R[i])));
+            const float over = gainToDb (det) - thrDb;
+            const float red = over > 0 ? std::min (maxRed, over * 0.75f) : 0.0f;
+            maxGr = std::max (maxGr, red);
+            const float g = dbToGain (-red);
+            for (int c = 0; c < 2; ++c)
+            {
+                float& x = c == 0 ? L[i] : R[i];
+                const float high = dsSplit[c].process (x);
+                x = (x - high) + high * g;
+            }
+        }
+        gr.store (maxGr);
+    }
+
+    void doSat (float* L, float* R, int n, const float* v)
+    {
+        const float driveAmt = v[0], mix = v[2];
+        const bool od = v[1] > 0.5f;
+        const float drive = 1.0f + driveAmt * driveAmt * (od ? 30.0f : 14.0f);
+        const float bias = od ? 0.0f : 0.12f * driveAmt;
+        const float biasOut = std::tanh (drive * bias);
+        for (auto& b : tone) b.highShelf (sr, 3000.0, v[3] * 6.0);
+        const float out = dbToGain (v[4]);
+        for (int c = 0; c < 2; ++c)
+        {
+            auto* x = c == 0 ? L : R;
+            for (int i = 0; i < n; ++i)
+            {
+                const float shaped = (sat[c].process (drive * (x[i] + bias)) - biasOut) / drive * (od ? 1.5f : 1.0f);
+                const float wet = tone[c].process (shaped);
+                x[i] = (x[i] + mix * (wet - x[i])) * out;
+            }
+        }
+    }
+
+    void doDelay (float* L, float* R, int n, const float* v, double bpm)
+    {
+        const float beats = delayBeats[juce::jlimit (0, 5, (int) std::round (v[1]))];
+        const double b = juce::jlimit (40.0, 300.0, bpm);
+        dlSamples.setTargetValue ((float) std::min (sr * 3.0, 60.0 / b * beats * sr));
+        envDuck.setTimes (sr, 5.0f, 250.0f);
+        for (auto& f : tone) f.lowpass (sr, v[3], 0.7071);
+        const float fb = v[2], mix = v[0], pp = v[5];
+        for (int i = 0; i < n; ++i)
+        {
+            const float ds = dlSamples.getNextValue();
+            const float yL = dl[0].read (ds), yR = dl[1].read (ds);
+            const float in = 0.5f * (L[i] + R[i]);
+            // ping-pong amount blends between a mono echo and left/right bouncing
+            const float toL = in + fb * (pp * yR + (1 - pp) * yL);
+            const float toR = (1 - pp) * in + fb * (pp * yL + (1 - pp) * yR);
+            dl[0].push (tone[0].process (toL));
+            dl[1].push (tone[1].process (toR));
+            const float duck = dbToGain (-v[4] * juce::jlimit (0.0f, 1.0f, envDuck.process (in) * 6.0f));
+            L[i] += mix * yL * duck;
+            R[i] += mix * yR * duck;
+        }
+    }
+
+    void doReverb (float* L, float* R, int n, const float* v)
+    {
+        juce::dsp::Reverb::Parameters p;
+        p.roomSize = 0.3f + 0.68f * v[1];
+        p.damping = v[2];
+        p.wetLevel = 1.0f; p.dryLevel = 0.0f; p.width = v[6];
+        reverb.setParameters (p);
+        for (int c = 0; c < 2; ++c) { rvF[c][0].highpass (sr, v[4], 0.7071); rvF[c][1].lowpass (sr, v[5], 0.7071); }
+        const float pdS = (float) (v[3] * 0.001 * sr);
+        for (int i = 0; i < n; ++i)
+        {
+            pd[0].push (L[i]); pd[1].push (R[i]);
+            wet.setSample (0, i, pd[0].read (pdS));
+            wet.setSample (1, i, pd[1].read (pdS));
+        }
+        juce::dsp::AudioBlock<float> blk (wet.getArrayOfWritePointers(), 2, (size_t) n);
+        reverb.process (juce::dsp::ProcessContextReplacing<float> (blk));
+        const float mix = v[0] * 0.7f;
+        for (int c = 0; c < 2; ++c)
+        {
+            auto* x = c == 0 ? L : R;
+            auto* w = wet.getWritePointer (c);
+            for (int i = 0; i < n; ++i) x[i] += mix * rvF[c][1].process (rvF[c][0].process (w[i]));
+        }
+    }
+
+    double sr = 44100;
+    int lastType = -1;
+    Biquad eq[2][6], tone[2], dsSplit[2], dsDetect, rvF[2][2];
+    AdaaTanh sat[2];
+    Envelope env, envDuck;
+    float gateGain = 1, compDb = 0;
+    DelayLine dl[2], pd[2];
+    juce::dsp::Reverb reverb;
+    juce::AudioBuffer<float> wet;
+    juce::SmoothedValue<float> dlSamples, gainSm;
 };
 
 class Chain
@@ -232,6 +510,7 @@ public:
         gGate.setCurrentAndTargetValue (1.0f);
         gOut.setCurrentAndTargetValue (1.0f);
         dlSamples.reset (sr, 0.25);
+        for (auto& f : fx) f.prepare (sr, maxBlock);
         reset();
     }
 
@@ -251,6 +530,7 @@ public:
         predelay[0].reset(); predelay[1].reset(); dbl[0].reset(); dbl[1].reset();
         reverb.reset();
         if (oversampler) oversampler->reset();
+        for (auto& f : fx) f.reset();
         compGainDb = 0;
     }
 
@@ -267,6 +547,52 @@ public:
 
         updateFilters (s);
 
+        // the chain runs in the order the user arranged the tiles; Mix fit measures the vocal
+        // right before the first delay/reverb (so echoes and tails don't count as singing)
+        bool measured = false;
+        auto measure = [&] { if (! measured && s.on[MixFit]) fitAnalyse (L, R, n); measured = true; };
+        bool hadSat = false;
+        for (int o = 0; o < s.orderCount; ++o)
+        {
+            const int item = s.order[o];
+            if (item >= slotItemBase)
+            {
+                const int k = item - slotItemBase;
+                if (k < 0 || k >= numSlots) continue;
+                const int type = s.slotType[k];
+                if (type == FxDelay || type == FxReverb) measure();
+                if (s.slotOn[k] && type != FxNone) fx[k].process (L, R, n, type, s.slotVal[k], s.bpm);
+                else fx[k].gr.store (0);
+                continue;
+            }
+            switch (item)
+            {
+                case Input:  stageInput (L, R, n, s); break;
+                case EQ:     stageEq (L, R, n, s); break;
+                case DeEss:  stageDeEss (L, R, n, s); break;
+                case Comp:   stageComp (L, R, n, s); break;
+                case Sat:    stageSat (buffer, n, s); hadSat = true; break;
+                case Stereo: stageStereo (L, R, n, s); break;
+                case Delay:  measure(); stageDelay (L, R, n, s); break;
+                case Reverb: measure(); stageReverb (L, R, n, s); break;
+                default: break;
+            }
+        }
+        if (! hadSat) stageSat (buffer, n, s);   // keeps the latency constant even with a broken order
+        measure();
+
+        // ---------------- OUTPUT ----------------
+        gOut.setTargetValue (dbToGain (s.outGain));
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = gOut.getNextValue();
+            L[i] *= g; R[i] *= g;
+        }
+    }
+
+private:
+    void stageInput (float* L, float* R, int n, const Settings& s)
+    {
         // ---------------- 1. INPUT: gain staging + gate ----------------
         gIn.setTargetValue (s.on[0] ? dbToGain (s.inGain) : 1.0f);
         envGate.setTimes (sr, 1.0f, s.gateRel);
@@ -290,6 +616,10 @@ public:
         }
         gateOpen.store (gateSum / (float) juce::jmax (1, n));
 
+    }
+
+    void stageEq (float* L, float* R, int n, const Settings& s)
+    {
         // ---------------- 2. EQ ----------------
         tapPreEq.push (L, R, n);
         if (s.on[1])
@@ -308,6 +638,10 @@ public:
 
         tapPostEq.push (L, R, n);
 
+    }
+
+    void stageDeEss (float* L, float* R, int n, const Settings& s)
+    {
         // ---------------- 3. DE-ESSER (split band) ----------------
         if (s.on[2] && s.dsAmount > 0.001f)
         {
@@ -333,6 +667,10 @@ public:
         }
         else deessGr.store (0);
 
+    }
+
+    void stageComp (float* L, float* R, int n, const Settings& s)
+    {
         // ---------------- 4. COMPRESSOR (feed-forward, stereo-linked, soft knee) ----------------
         if (s.on[3])
         {
@@ -359,6 +697,10 @@ public:
         }
         else compGr.store (0);
 
+    }
+
+    void stageSat (juce::AudioBuffer<float>& buffer, int n, const Settings& s)
+    {
         // ---------------- 5. SATURATION (2x oversampled) ----------------
         // Always runs through the oversampler so the plugin latency stays constant.
         // Dry/wet mixing happens in the oversampled domain, so dry and wet stay phase-aligned.
@@ -409,6 +751,10 @@ public:
             oversampler->processSamplesDown (block);
         }
 
+    }
+
+    void stageStereo (float* L, float* R, int n, const Settings& s)
+    {
         // ---------------- 6. STEREO (on the dry vocal) ----------------
         if (s.on[7])
         {
@@ -430,91 +776,77 @@ public:
             }
         }
 
-        // Mix fit: measure the dry vocal per band (sent to the linked beat track)
-        if (s.on[MixFit])
-            fitAnalyse (L, R, n);
+    }
 
-        // ---------------- 7 + 8. DELAY and REVERB as parallel sends ----------------
-        const bool doDelay = s.on[5] && s.dlMix > 0.001f;
-        const bool doReverb = s.on[6] && s.rvMix > 0.001f;
-        if (doDelay || doReverb)
-        {
-            dryBuf.makeCopyOf (buffer, true);
-            dlBuf.clear(); rvBuf.clear();
-            auto* dL = dryBuf.getReadPointer (0);
-            auto* dR = dryBuf.getReadPointer (1);
-
-            if (doDelay)
-            {
-                const float beats = delayBeats[juce::jlimit (0, 5, (int) std::round (s.dlTime))];
-                const double bpm = juce::jlimit (40.0, 300.0, s.bpm);
-                dlSamples.setTargetValue ((float) std::min (sr * 4.0, 60.0 / bpm * beats * sr));
-                envDuck.setTimes (sr, 5.0f, 250.0f);
-                const float fb = s.dlFb;
-                for (int i = 0; i < n; ++i)
-                {
-                    const float ds = dlSamples.getNextValue();
-                    // ping-pong: left repeats on the right and back
-                    const float yL = delayL[0].read (ds), yR = delayL[1].read (ds);
-                    const float in = 0.5f * (dL[i] + dR[i]);
-                    delayL[0].push (dlToneF[0].process (in + fb * yR));
-                    delayL[1].push (dlToneF[1].process (fb * yL));
-                    // duck the echoes while the singer is singing
-                    const float env = envDuck.process (in);
-                    const float duck = dbToGain (-s.dlDuck * juce::jlimit (0.0f, 1.0f, env * 6.0f));
-                    dlBuf.setSample (0, i, yL * duck);
-                    dlBuf.setSample (1, i, yR * duck);
-                }
-            }
-
-            if (doReverb)
-            {
-                juce::dsp::Reverb::Parameters p;
-                p.roomSize = 0.3f + 0.68f * s.rvSize;
-                p.damping = s.rvDamp;
-                p.wetLevel = 1.0f; p.dryLevel = 0.0f; p.width = 1.0f;
-                reverb.setParameters (p);
-                const float pd = (float) (s.rvPredelay * 0.001 * sr);
-                for (int i = 0; i < n; ++i)
-                {
-                    for (int c = 0; c < 2; ++c)
-                    {
-                        const float x = (c == 0 ? dL[i] : dR[i]) + 0.4f * dlBuf.getSample (c, i);
-                        predelay[c].push (rvHp[c].process (x));
-                        rvBuf.setSample (c, i, predelay[c].read (pd));
-                    }
-                }
-                juce::dsp::AudioBlock<float> rb (rvBuf.getArrayOfWritePointers(), 2, (size_t) n);
-                reverb.process (juce::dsp::ProcessContextReplacing<float> (rb));
-                // reverb EQ: which frequencies the space has
-                for (int c = 0; c < 2; ++c)
-                {
-                    auto* r = rvBuf.getWritePointer (c);
-                    for (int i = 0; i < n; ++i)
-                        r[i] = rvMidF[c].process (rvHc[c].process (rvLc[c].process (r[i])));
-                }
-            }
-
-            const float dm = doDelay ? s.dlMix : 0.0f, rm = doReverb ? s.rvMix * 0.7f : 0.0f;
-            for (int c = 0; c < 2; ++c)
-            {
-                auto* x = buffer.getWritePointer (c);
-                auto* dl = dlBuf.getReadPointer (c);
-                auto* rv = rvBuf.getReadPointer (c);
-                for (int i = 0; i < n; ++i)
-                    x[i] += dm * dl[i] + rm * rv[i];
-            }
-        }
-
-        // ---------------- OUTPUT ----------------
-        gOut.setTargetValue (dbToGain (s.outGain));
+    void stageDelay (float* L, float* R, int n, const Settings& s)
+    {
+        if (! (s.on[5] && s.dlMix > 0.001f)) return;
+        const float beats = delayBeats[juce::jlimit (0, 5, (int) std::round (s.dlTime))];
+        const double bpm = juce::jlimit (40.0, 300.0, s.bpm);
+        dlSamples.setTargetValue ((float) std::min (sr * 4.0, 60.0 / bpm * beats * sr));
+        envDuck.setTimes (sr, 5.0f, 250.0f);
+        const float fb = s.dlFb, dm = s.dlMix;
         for (int i = 0; i < n; ++i)
         {
-            const float g = gOut.getNextValue();
-            L[i] *= g; R[i] *= g;
+            const float ds = dlSamples.getNextValue();
+            // ping-pong: left repeats on the right and back
+            const float yL = delayL[0].read (ds), yR = delayL[1].read (ds);
+            const float in = 0.5f * (L[i] + R[i]);
+            delayL[0].push (dlToneF[0].process (in + fb * yR));
+            delayL[1].push (dlToneF[1].process (fb * yL));
+            // duck the echoes while the singer is singing
+            const float duck = dbToGain (-s.dlDuck * juce::jlimit (0.0f, 1.0f, envDuck.process (in) * 6.0f));
+            L[i] += dm * yL * duck;
+            R[i] += dm * yR * duck;
         }
     }
 
+    void stageReverb (float* L, float* R, int n, const Settings& s)
+    {
+        if (! (s.on[6] && s.rvMix > 0.001f)) return;
+        juce::dsp::Reverb::Parameters p;
+        p.roomSize = 0.3f + 0.68f * s.rvSize;
+        p.damping = s.rvDamp;
+        p.wetLevel = 1.0f; p.dryLevel = 0.0f; p.width = 1.0f;
+        reverb.setParameters (p);
+        const float pd = (float) (s.rvPredelay * 0.001 * sr);
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c)
+            {
+                predelay[c].push (rvHp[c].process (c == 0 ? L[i] : R[i]));
+                rvBuf.setSample (c, i, predelay[c].read (pd));
+            }
+        juce::dsp::AudioBlock<float> rb (rvBuf.getArrayOfWritePointers(), 2, (size_t) n);
+        reverb.process (juce::dsp::ProcessContextReplacing<float> (rb));
+        const float rm = s.rvMix * 0.7f;
+        for (int c = 0; c < 2; ++c)
+        {
+            auto* x = c == 0 ? L : R;
+            auto* r = rvBuf.getWritePointer (c);
+            for (int i = 0; i < n; ++i)   // reverb EQ: which frequencies the space has
+                x[i] += rm * rvMidF[c].process (rvHc[c].process (rvLc[c].process (r[i])));
+        }
+    }
+
+public:
+    FxUnit fx[numSlots];
+public:
+    // the EQ / reverb EQ filters, shared with the UI so the drawn curve is exactly what is heard
+    static void eqFilters (double rate, const Settings& s, Biquad& h1, Biquad& h2, Biquad& mud, Biquad& pres, Biquad& air)
+    {
+        // 4th-order low cut (Butterworth at Q 0.707; Q changes the resonance of the second stage)
+        h1.highpass (rate, s.lowCut, 0.54);
+        h2.highpass (rate, s.lowCut, 1.31 * s.lowCutQ / 0.7071);
+        mud.peak (rate, s.mudFreq, s.mudQ, s.mud * s.eqMix);
+        pres.peak (rate, s.presFreq, s.presQ, s.pres * s.eqMix);
+        air.highShelf (rate, s.airFreq, s.air * s.eqMix, s.airQ);
+    }
+    static void reverbEqFilters (double rate, const Settings& s, Biquad& lc, Biquad& hc, Biquad& mid)
+    {
+        lc.highpass (rate, s.rvLowcut, s.rvLowcutQ);
+        hc.lowpass (rate, s.rvHighcut, s.rvHighcutQ);
+        mid.peak (rate, s.rvMidFreq, s.rvMidQ, s.rvMid);
+    }
 private:
     static float autoMakeup (float thr, float ratio)
     {
@@ -528,14 +860,8 @@ private:
     {
         for (int c = 0; c < 2; ++c)
         {
-            hp[c][0].highpass (sr, s.lowCut, 0.54);
-            hp[c][1].highpass (sr, s.lowCut, 1.31); // 4th-order Butterworth
-            mudF[c].peak (sr, s.mudFreq, 1.0, s.mud * s.eqMix);
-            presF[c].peak (sr, s.presFreq, 0.9, s.pres * s.eqMix);
-            airF[c].highShelf (sr, 10000.0, s.air * s.eqMix);
-            rvLc[c].highpass (sr, s.rvLowcut, 0.7071);
-            rvHc[c].lowpass (sr, s.rvHighcut, 0.7071);
-            rvMidF[c].peak (sr, s.rvMidFreq, 0.8, s.rvMid);
+            eqFilters (sr, s, hp[c][0], hp[c][1], mudF[c], presF[c], airF[c]);
+            reverbEqFilters (sr, s, rvLc[c], rvHc[c], rvMidF[c]);
             odEmph[c].peak (sr * 2.0, 1500.0, 0.7, 9.0);
             odDeemph[c].peak (sr * 2.0, 1500.0, 0.7, -9.0);
             dsSplit[c].highpass (sr, s.dsFreq * 0.7, 0.7071);
@@ -564,8 +890,9 @@ private:
 
     void fitAnalyse (const float* L, const float* R, int n)
     {
-        for (int b = 0; b < link::numBands; ++b) { fitBp[b].bandpass (sr, link::bandCentres[b], 1.2); fitEnv[b].setTimes (sr, 5.0f, 120.0f); }
-        fitEnvAll.setTimes (sr, 5.0f, 120.0f);
+        // smooth, loudness-like envelopes: the beat must not follow every consonant
+        for (int b = 0; b < link::numBands; ++b) { fitBp[b].bandpass (sr, link::bandCentres[b], 1.2); fitEnv[b].setTimes (sr, 12.0f, 280.0f); }
+        fitEnvAll.setTimes (sr, 12.0f, 280.0f);
         for (int i = 0; i < n; ++i)
         {
             const float m = 0.5f * (L[i] + R[i]);
@@ -614,88 +941,111 @@ public:
         {
             detect[b].bandpass (sr, link::bandCentres[b], 1.2);
             detect[b].reset();
-            env[b].setTimes (sr, 5.0f, 120.0f); env[b].reset();
-            red[b] = 0;
-            for (int c = 0; c < 2; ++c) { eq[c][b].reset(); eq[c][b].peak (sr, link::bandCentres[b], 1.4, 0.0); }
+            env[b].setTimes (sr, 60.0f, 900.0f); env[b].reset();   // slow: kicks and snares must not move the ducking
+            red[b] = red2[b] = hold[b] = held[b] = 0;
+            for (int c = 0; c < 2; ++c) { eq[c][b].reset(); eq[c][b].peak (sr, link::bandCentres[b], bandQ, 0.0); }
         }
-        broad = 0;
+        broad = broad2 = broadHeld = broadHold = 0;
     }
 
     float reductionDb[link::numBands] {};
     float beatBandDb[link::numBands] {};
     float broadbandDb = 0;
 
+    // Ducking is deliberately slow and smooth: activity curves are soft, every band is blended with
+    // its neighbours (no single-band notches), short gaps between syllables are held, and the gain
+    // goes through two cascaded smoothers plus a slew limit, so the beat never jumps in level.
     void process (juce::AudioBuffer<float>& buffer, const FitInput& in)
     {
         const int n = buffer.getNumSamples();
         auto* L = buffer.getWritePointer (0);
         auto* R = buffer.getWritePointer (1);
-        const float atkMs = juce::jmap (in.speed, 30.0f, 3.0f), relMs = juce::jmap (in.speed, 400.0f, 80.0f);
+        const float atkMs = juce::jmap (in.speed, 180.0f, 50.0f), relMs = juce::jmap (in.speed, 900.0f, 300.0f);
+        const float holdMs = juce::jmap (in.speed, 250.0f, 120.0f);
+        const float slewAtk = juce::jmap (in.speed, 25.0f, 60.0f), slewRel = juce::jmap (in.speed, 10.0f, 25.0f); // dB per second
         const float vocalThr = -50.0f + 25.0f * (1.0f - in.sens);     // vocal band level that counts as "singing"
         constexpr int sub = 32;
+
+        auto smoothstep = [] (float x) { x = juce::jlimit (0.0f, 1.0f, x); return x * x * (3.0f - 2.0f * x); };
 
         for (int start = 0; start < n; start += sub)
         {
             const int len = std::min (sub, n - start);
             const float dt = (float) len / (float) sr * 1000.0f;
-            // 1) beat level per band
+            // 1) beat level per band (slow)
             for (int i = start; i < start + len; ++i)
             {
                 const float m = 0.5f * (L[i] + R[i]);
                 for (int b = 0; b < link::numBands; ++b) env[b].process (detect[b].process (m));
             }
             // 2) target reduction per band
-            float target[link::numBands] {};
-            float bandWeightSum = 0, broadTarget = 0;
+            float raw[link::numBands] {}, target[link::numBands] {};
             for (int b = 0; b < link::numBands; ++b)
             {
                 beatBandDb[b] = gainToDb (env[b].y);
                 if (! in.active) continue;
                 const float f = link::bandCentres[b];
-                // soft edges of the focus range (half an octave)
-                const float inRange = juce::jlimit (0.0f, 1.0f, std::min ((float) std::log2 (f / in.lo) * 2.0f + 1.0f,
-                                                                          (float) std::log2 (in.hi / f) * 2.0f + 1.0f));
-                const float act = juce::jlimit (0.0f, 1.0f, (in.vocalBandDb[b] - vocalThr) / 12.0f);
+                // soft edges of the focus range (one octave)
+                const float inRange = smoothstep (std::min ((float) std::log2 (f / in.lo) + 1.0f, (float) std::log2 (in.hi / f) + 1.0f));
+                const float act = smoothstep ((in.vocalBandDb[b] - vocalThr) / 18.0f);
                 // the beat must actually have energy there; levels are pre-fader, so stay generous
-                const float mask = juce::jlimit (0.3f, 1.0f, (beatBandDb[b] - in.vocalBandDb[b] + 24.0f) / 12.0f)
-                                 * juce::jlimit (0.0f, 1.0f, (beatBandDb[b] + 80.0f) / 20.0f);
-                target[b] = in.depth * inRange * act * mask;
-                bandWeightSum += inRange;
+                const float mask = 0.5f + 0.5f * smoothstep ((beatBandDb[b] - in.vocalBandDb[b] + 24.0f) / 18.0f);
+                const float alive = smoothstep ((beatBandDb[b] + 80.0f) / 20.0f);
+                raw[b] = in.depth * inRange * act * mask * alive;
             }
-            if (in.active && in.mode == 0)
-                broadTarget = in.depth * juce::jlimit (0.0f, 1.0f, (in.vocalLevelDb - (vocalThr + 6.0f)) / 12.0f);
-
-            // 3) smooth (attack / release) and apply
-            auto smooth = [&] (float& cur, float tgt)
+            // blend with the neighbours: a broad, gentle dip instead of a sharp notch in one point
+            for (int b = 0; b < link::numBands; ++b)
             {
-                const float ms = tgt > cur ? atkMs : relMs;
-                cur += (tgt - cur) * (1.0f - std::exp (-dt / ms));
-            };
+                const float l = raw[std::max (0, b - 1)], r = raw[std::min (link::numBands - 1, b + 1)];
+                target[b] = std::max (0.25f * l + 0.5f * raw[b] + 0.25f * r, 0.8f * raw[b]);
+            }
+            float broadTarget = 0;
+            if (in.active && in.mode == 0)
+                broadTarget = in.depth * smoothstep ((in.vocalLevelDb - (vocalThr + 6.0f)) / 18.0f);
+
             const bool freqMode = in.mode != 0;
             for (int b = 0; b < link::numBands; ++b)
             {
-                smooth (red[b], freqMode ? target[b] : 0.0f);
-                reductionDb[b] = red[b];
-                for (int c = 0; c < 2; ++c) eq[c][b].peak (sr, link::bandCentres[b], 1.4, -red[b]);
+                follow (freqMode ? target[b] : 0.0f, held[b], hold[b], red[b], red2[b], dt, atkMs, relMs, holdMs, slewAtk, slewRel);
+                reductionDb[b] = red2[b];
+                for (int c = 0; c < 2; ++c) eq[c][b].peak (sr, link::bandCentres[b], bandQ, -red2[b]);
             }
-            smooth (broad, freqMode ? 0.0f : broadTarget);
-            broadbandDb = broad;
-            const float g = dbToGain (-broad);
+            follow (freqMode ? 0.0f : broadTarget, broadHeld, broadHold, broad, broad2, dt, atkMs, relMs, holdMs, slewAtk, slewRel);
+            broadbandDb = broad2;
+
+            const float g0 = gPrev, g1 = dbToGain (-broad2);
             for (int i = start; i < start + len; ++i)
             {
+                const float g = g0 + (g1 - g0) * (float) (i - start + 1) / (float) len;   // no steps inside the block
                 float l = L[i], r = R[i];
                 for (int b = 0; b < link::numBands; ++b) { l = eq[0][b].process (l); r = eq[1][b].process (r); }
                 L[i] = l * g; R[i] = r * g;
             }
-            juce::ignoreUnused (bandWeightSum);
+            gPrev = g1;
         }
     }
 
 private:
+    // hold -> one-pole attack/release -> second one-pole (S-shaped moves) -> slew limit
+    static void follow (float tgt, float& heldV, float& holdT, float& s1, float& s2, float dt,
+                        float atkMs, float relMs, float holdMs, float slewAtk, float slewRel)
+    {
+        if (tgt >= heldV) { heldV = tgt; holdT = holdMs; }
+        else if ((holdT -= dt) <= 0) heldV = tgt;
+        const float ms1 = heldV > s1 ? atkMs : relMs;
+        s1 += (heldV - s1) * (1.0f - std::exp (-dt / ms1));
+        const float ms2 = s1 > s2 ? atkMs * 0.5f : relMs * 0.5f;
+        float step = (s1 - s2) * (1.0f - std::exp (-dt / ms2));
+        const float maxStep = (step > 0 ? slewAtk : slewRel) * dt * 0.001f;
+        step = juce::jlimit (-maxStep, maxStep, step);
+        s2 += step;
+    }
+
+    static constexpr double bandQ = 1.0;   // neighbouring bands overlap smoothly
     double sr = 44100;
     Biquad detect[link::numBands], eq[2][link::numBands];
     Envelope env[link::numBands];
-    float red[link::numBands] {};
-    float broad = 0;
+    float red[link::numBands] {}, red2[link::numBands] {}, held[link::numBands] {}, hold[link::numBands] {};
+    float broad = 0, broad2 = 0, broadHeld = 0, broadHold = 0, gPrev = 1;
 };
 } // namespace nv::dsp

@@ -26,13 +26,16 @@ které stáhne zip do složky Stažené soubory.
 ## Funkce
 
 - **Automatická analýza 30 s vokálu** – úroveň, šum, dynamika, zahuhlání, sykavky, nejnižší frekvence hlasu.
-- **Řetězec:** Input (gain staging + gate) → EQ → De-esser → Compressor → Saturation → Stereo → Delay + Reverb.
+- **Řetězec:** Input (gain staging + gate) → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb –
+  **pořadí měníte přetažením dlaždic**, tlačítkem **+ Přidat efekt** přidáte další EQ, Gate, Compressor, De-esser,
+  Saturation, Delay nebo Reverb (až 8, i stejné typy vícekrát, každý s vlastním nastavením).
 - **Auto amount a Character** (Natural / Warm / Bright / Airy) – jedním ovladačem změníte celý mix; ruční úpravy zůstanou.
 - **Simple / Advanced** – 1–3 posuvníky na modul, nebo všechny parametry.
 - **Nápověda** ke každému modulu – co dělá a kdy na něj sáhnout.
 - **Styl** (Pop, R&B, Hip-hop, Rock, Acoustic) – automatika míří na profesionální zvuk žánru.
-- **Mix fit** – beat uhne vokálu jen tam, kde se s ním tluče (druhý VOCALIZER na beatu v režimu Link).
-- **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat.
+- **Mix fit** – beat plynule uhne vokálu jen tam, kde se s ním tluče (druhý VOCALIZER na beatu v režimu Link).
+- **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat,
+  **Alt/Option + tažení mění Q**, gain pásem až ±36 dB.
 - **Saturace Tube / Overdrive**, **EQ reverbu** s grafem.
 - **CZ / EN** rozhraní, **dBFS / LUFS** měření (EBU R128), zvětšovatelné okno.
 

@@ -121,7 +121,7 @@ static void setupRotary (Slider& s, const ParamDef* d)
     s.setMouseDragSensitivity (220);
 }
 
-static String paramText (VocalizerProcessor& p, const char* pid)
+static String paramText (VocalizerProcessor& p, const String& pid)
 {
     if (auto* prm = p.apvts.getParameter (pid))
         return prm->getCurrentValueAsText();
@@ -177,60 +177,135 @@ public:
 };
 
 // ------------------------------------------------------------------------------------------------
-// Module tile: name, 1-2 main knobs, power switch
+// Names of chain items: core modules by their module name, extra effects by type + number
+// ("EQ 2" is the second EQ in the chain, the core EQ being the first)
 // ------------------------------------------------------------------------------------------------
-class ModuleTile : public Component
+static int coreModuleOfType (int type)
+{
+    switch (type)
+    {
+        case FxEQ: return EQ;     case FxComp: return Comp;   case FxDeEss: return DeEss;
+        case FxSat: return Sat;   case FxDelay: return Delay; case FxReverb: return Reverb;
+        default: return -1;
+    }
+}
+
+static String itemName (VocalizerProcessor& p, int item, Lang lang)
+{
+    if (item < slotItemBase) return u8 (moduleText (item, lang).name);
+    const int type = p.getSlotType (item - slotItemBase);
+    const auto& sp = fxSpec (type);
+    int n = coreModuleOfType (type) >= 0 ? 1 : 0;
+    for (int it : p.getOrder())
+    {
+        if (it >= slotItemBase && p.getSlotType (it - slotItemBase) == type) ++n;
+        if (it == item) break;
+    }
+    const String base = u8 (lang == Lang::CZ ? sp.cz : sp.en);
+    return n > 1 ? base + " " + String (n) : base;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Chain tile: name, main knob(s), power switch. Core modules and extra effects alike.
+// Tiles can be dragged to change the order of the chain; right-click for duplicate / remove.
+// ------------------------------------------------------------------------------------------------
+class ChainTile : public Component, public SettableTooltipClient
 {
 public:
-    ModuleTile (VocalizerProcessor& proc, int m, std::function<void (int)> onSelect)
-        : p (proc), module (m), select (std::move (onSelect))
+    struct Host
     {
+        virtual ~Host() = default;
+        virtual void tileSelect (int item) = 0;
+        virtual void tileDrag (ChainTile&, const MouseEvent&) = 0;
+        virtual void tileDragEnd (ChainTile&, const MouseEvent&) = 0;
+        virtual void tileMenu (ChainTile&) = 0;
+    };
+
+    ChainTile (VocalizerProcessor& proc, int itemId, Host& h) : p (proc), item (itemId), host (h)
+    {
+        setComponentID ("tile_" + String (itemId));
         addAndMakeVisible (power);
-        powerAtt = std::make_unique<ButtonAtt> (p.apvts, onParamId (m), power);
-        for (auto* d : paramsOf (m))
-            if (d->tile)
+        if (! isExtra())
+        {
+            powerAtt = std::make_unique<ButtonAtt> (p.apvts, onParamId (item), power);
+            for (auto* d : paramsOf (item))
+                if (d->tile) addKnob (d, d->id, d->def);
+        }
+        else
+        {
+            const int slot = item - slotItemBase;
+            powerAtt = std::make_unique<ButtonAtt> (p.apvts, slotOnId (slot), power);
+            const auto& sp = fxSpec (p.getSlotType (slot));
+            if (sp.tileParam >= 0)
             {
-                auto s = std::make_unique<Slider>();
-                setupRotary (*s, d);
-                s->onDragStart = [this] { select (module); };
-                addAndMakeVisible (*s);
-                atts.push_back (std::make_unique<SliderAtt> (p.apvts, d->id, *s));
-                defs.push_back (d);
-                knobs.push_back (std::move (s));
+                const auto& d = sp.params[(size_t) sp.tileParam];
+                addKnob (&d, slotParamId (slot, sp.tileParam), fxToNorm (d, d.def));
             }
+        }
     }
+
+    const int item;
+    bool isExtra() const { return item >= slotItemBase; }
+    bool canMove() const { return item != MixFit; }
 
     void setSelected (bool s) { if (selected != s) { selected = s; repaint(); } }
     void setHelp (bool h) { if (help != h) { help = h; repaint(); } }
     void setLang (Lang l) { lang = l; updateTooltips(); repaint(); }
+    void setDragging (bool d) { dragging = d; setAlpha (d ? 0.85f : 1.0f); repaint(); }
 
-    void mouseDown (const MouseEvent&) override { select (module); }
+    void mouseDown (const MouseEvent& e) override
+    {
+        dragStarted = false;
+        if (e.mods.isPopupMenu()) { host.tileMenu (*this); return; }
+        host.tileSelect (item);
+    }
+    void mouseDrag (const MouseEvent& e) override
+    {
+        if (! canMove() || e.mods.isPopupMenu()) return;
+        if (! dragStarted && e.getDistanceFromDragStart() < 6) return;
+        dragStarted = true;
+        host.tileDrag (*this, e);
+    }
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (dragStarted) host.tileDragEnd (*this, e);
+        dragStarted = false;
+    }
 
     void paint (Graphics& g) override
     {
         const bool on = power.getToggleState();
         auto r = getLocalBounds().toFloat();
-        drawPanel (g, r, selected ? col::accent : col::border, selected ? col::panelHi : col::panel);
+        drawPanel (g, r, selected || dragging ? col::accent : col::border, selected ? col::panelHi : col::panel);
         if (! on)
         {
             g.setColour (col::bg.withAlpha (0.45f));
             g.fillRoundedRectangle (r, 12.0f);
         }
-
-        const auto& txt = moduleText (module, lang);
-        g.setFont (sans (13.0f, true));
-        g.setColour (col::text);
-        auto nameR = Rectangle<float> (6, 10, r.getWidth() - 12, 18);
-        const String name = u8 (txt.name);
-        g.drawText (name, nameR, Justification::centred);
-        if (p.isModuleEdited (module))
+        // grip: the tile can be moved
+        if (canMove())
         {
-            const float tw = GlyphArrangement::getStringWidth (sans (13.0f, true), name);
-            g.setColour (col::amber);
-            g.fillEllipse (nameR.getCentreX() + tw * 0.5f + 4, nameR.getCentreY() - 3, 6, 6);
+            g.setColour (col::border.brighter (0.3f));
+            for (int i = 0; i < 3; ++i) g.fillEllipse (r.getCentreX() - 9 + i * 7.0f, 5, 3, 3);
+        }
+        if (isExtra())
+        {
+            g.setColour (col::accent.withAlpha (0.8f));
+            g.fillRoundedRectangle (8, 8, 4, 14, 2);
         }
 
-        // labels on one common baseline for every tile (one or two knobs)
+        g.setFont (sans (13.0f, true));
+        g.setColour (col::text);
+        auto nameR = Rectangle<float> (6, 11, r.getWidth() - 12, 18);
+        const String name = itemName (p, item, lang);
+        g.drawFittedText (name, nameR.toNearestInt(), Justification::centred, 1, 0.8f);
+        if (! isExtra() && p.isModuleEdited (item))
+        {
+            const float tw = std::min (nameR.getWidth() - 8, GlyphArrangement::getStringWidth (sans (13.0f, true), name));
+            g.setColour (col::amber);
+            g.fillEllipse (nameR.getCentreX() + tw * 0.5f + 3, nameR.getCentreY() - 3, 6, 6);
+        }
+
         const float colW = knobs.size() > 1 ? r.getWidth() * 0.5f - 4 : r.getWidth() - 12;
         for (size_t i = 0; i < knobs.size(); ++i)
         {
@@ -241,19 +316,19 @@ public:
             g.drawText (paramLabel (*defs[i], lang), colR, Justification::centred);
             g.setFont (mono (10.5f));
             g.setColour (col::text);
-            g.drawText (paramText (p, defs[i]->id), colR.translated (0, 13), Justification::centred);
+            g.drawText (paramText (p, ids[i]), colR.translated (0, 13), Justification::centred);
         }
 
         if (help)
         {
-            auto hr = Rectangle<float> (8, labelY + 30, r.getWidth() - 16, 32);
-            drawParagraph (g, u8 (txt.shortText), hr, sans (11.0f), col::accentLt, Justification::centredTop);
+            const String t = isExtra() ? tr ("extraFx", lang) : u8 (moduleText (item, lang).shortText);
+            g.setFont (sans (10.0f)); g.setColour (col::accentLt);
+            g.drawFittedText (t, Rectangle<int> (5, (int) labelY + 27, getWidth() - 10, 24), Justification::centredTop, 2, 0.85f);
         }
     }
 
     void resized() override
     {
-        // every tile: name at the top, knobs centred on one line, labels on one baseline, switch at the bottom
         const int w = getWidth();
         constexpr int knobCentreY = 62;
         if (knobs.size() == 1)
@@ -265,21 +340,34 @@ public:
                 knobs[i]->setBounds (cx - 21, knobCentreY - 21, 42, 42);
             }
         labelY = (float) knobCentreY + 32;
-        power.setBounds (w / 2 - 20, getHeight() - 30, 40, 22);
+        power.setBounds (w / 2 - 20, getHeight() - 26, 40, 20);
     }
 
 private:
+    void addKnob (const ParamDef* d, const String& pid, float resetValue)
+    {
+        auto s = std::make_unique<Slider>();
+        setupRotary (*s, nullptr);
+        s->setDoubleClickReturnValue (true, resetValue);
+        s->onDragStart = [this] { host.tileSelect (item); };
+        addAndMakeVisible (*s);
+        atts.push_back (std::make_unique<SliderAtt> (p.apvts, pid, *s));
+        defs.push_back (d);
+        ids.push_back (pid);
+        knobs.push_back (std::move (s));
+    }
+
     void updateTooltips()
     {
         for (size_t i = 0; i < knobs.size(); ++i)
             knobs[i]->setTooltip (paramLabel (*defs[i], lang));
-        power.setTooltip (u8 (moduleText (module, lang).name) + " on/off");
+        power.setTooltip (itemName (p, item, lang) + " on/off");
+        setTooltip (canMove() ? tr ("tileMenuTip", lang) : String());
     }
 
     VocalizerProcessor& p;
-    int module;
-    std::function<void (int)> select;
-    bool selected = false, help = false;
+    Host& host;
+    bool selected = false, help = false, dragging = false, dragStarted = false;
     Lang lang = Lang::EN;
     float labelY = 94;
     ToggleButton power;
@@ -287,6 +375,228 @@ private:
     std::vector<std::unique_ptr<Slider>> knobs;
     std::vector<std::unique_ptr<SliderAtt>> atts;
     std::vector<const ParamDef*> defs;
+    std::vector<String> ids;
+};
+
+// ------------------------------------------------------------------------------------------------
+// "+" tile: adds an extra effect at the end of the chain
+// ------------------------------------------------------------------------------------------------
+class AddTile : public Component, public SettableTooltipClient
+{
+public:
+    std::function<void()> onClick;
+    void setLang (Lang l) { lang = l; setTooltip (tr ("addFxTip", lang)); repaint(); }
+    void mouseEnter (const MouseEvent&) override { over = true; repaint(); }
+    void mouseExit (const MouseEvent&) override { over = false; repaint(); }
+    void mouseUp (const MouseEvent& e) override { if (getLocalBounds().contains (e.getPosition()) && onClick) onClick(); }
+    void paint (Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (over ? col::panelHi : col::panel.withAlpha (0.6f));
+        g.fillRoundedRectangle (r, 12.0f);
+        Path dash;
+        PathStrokeType (1.0f).createDashedStroke (dash, [&] { Path q; q.addRoundedRectangle (r.reduced (1.0f), 11.0f); return q; }(),
+                                                  std::array<float, 2> { 5.0f, 4.0f }.data(), 2);
+        g.setColour (over ? col::accent : col::border.brighter (0.2f));
+        g.fillPath (dash);
+        const auto c = r.getCentre().translated (0, -12);
+        g.setColour (over ? col::accentLt : col::muted);
+        g.fillRoundedRectangle (c.x - 11, c.y - 1.5f, 22, 3, 1.5f);
+        g.fillRoundedRectangle (c.x - 1.5f, c.y - 11, 3, 22, 1.5f);
+        g.setFont (sans (11.0f));
+        g.drawFittedText (tr ("addFx", lang), Rectangle<int> (4, (int) c.y + 18, getWidth() - 8, 30), Justification::centredTop, 2, 1.0f);
+    }
+private:
+    Lang lang = Lang::EN;
+    bool over = false;
+};
+
+// ------------------------------------------------------------------------------------------------
+// The row of tiles in processing order (inside a horizontal Viewport)
+// ------------------------------------------------------------------------------------------------
+class TileStrip : public Component, public ChainTile::Host
+{
+public:
+    static constexpr int tileW = 111, gap = 10, addW = 56, tileH = 168;
+    std::function<void (int)> onSelect;
+
+    TileStrip (VocalizerProcessor& proc, Viewport& vp) : p (proc), viewport (vp)
+    {
+        addAndMakeVisible (addTile);
+        addTile.onClick = [this] { showAddMenu(); };
+    }
+
+    void rebuild()
+    {
+        tiles.clear();
+        for (int it : p.getOrder()) makeTile (it);
+        makeTile (MixFit);
+        for (auto& t : tiles) { t->setLang (lang); t->setHelp (help); t->setSelected (t->item == selected); }
+        layout();
+    }
+
+    String signature() const
+    {
+        String s;
+        for (int it : p.getOrder()) s << it << ":" << (it >= slotItemBase ? p.getSlotType (it - slotItemBase) : 0) << ",";
+        return s;
+    }
+
+    void setSelected (int item) { selected = item; for (auto& t : tiles) t->setSelected (t->item == item); }
+    void setHelp (bool h) { help = h; for (auto& t : tiles) t->setHelp (h); }
+    void setLang (Lang l) { lang = l; addTile.setLang (l); for (auto& t : tiles) t->setLang (l); }
+    void repaintTiles() { for (auto& t : tiles) t->repaint(); }
+    void scrollToItem (int item)
+    {
+        for (auto& t : tiles)
+            if (t->item == item)
+            {
+                const auto b = t->getBounds();
+                const int vx = viewport.getViewPositionX(), vw = viewport.getViewWidth();
+                if (b.getX() < vx) viewport.setViewPosition (b.getX() - gap, 0);
+                else if (b.getRight() > vx + vw) viewport.setViewPosition (b.getRight() - vw + gap, 0);
+            }
+    }
+
+    void paintOverChildren (Graphics& g) override
+    {
+        if (dropX >= 0)
+        {
+            g.setColour (col::accentLt);
+            g.fillRoundedRectangle ((float) dropX - 2, 6, 4, (float) tileH - 12, 2);
+        }
+    }
+
+    // ---- ChainTile::Host ----
+    void tileSelect (int item) override { if (onSelect) onSelect (item); }
+
+    void tileDrag (ChainTile& t, const MouseEvent& e) override
+    {
+        auto ev = e.getEventRelativeTo (this);
+        if (dragTile != &t)
+        {
+            dragTile = &t;
+            grabOffset = ev.getMouseDownX() - t.getX();
+            t.setDragging (true);
+            t.toFront (false);
+        }
+        const int x = jlimit (0, getWidth() - tileW, ev.x - grabOffset);
+        t.setTopLeftPosition (x, 0);
+        dropIndex = indexForX (x + tileW / 2, t.item);
+        dropX = xForIndex (dropIndex) - gap / 2;
+        auto vpPos = viewport.getLocalPoint (this, ev.getPosition());
+        viewport.autoScroll (vpPos.x, vpPos.y, 40, 14);
+        repaint();
+    }
+
+    void tileDragEnd (ChainTile& t, const MouseEvent&) override
+    {
+        t.setDragging (false);
+        const auto& ord = p.getOrder();
+        const int from = (int) (std::find (ord.begin(), ord.end(), t.item) - ord.begin());
+        const int to = dropIndex;
+        dragTile = nullptr; dropX = -1; dropIndex = -1;
+        if (from < (int) ord.size() && to >= 0 && to != from) p.moveItem (from, to);   // rebuild follows via onOrderChanged
+        else { layout(); repaint(); }
+    }
+
+    void tileMenu (ChainTile& t) override
+    {
+        PopupMenu m;
+        const int item = t.item;
+        const auto& ord = p.getOrder();
+        const int pos = (int) (std::find (ord.begin(), ord.end(), item) - ord.begin());
+        const bool inOrder = pos < (int) ord.size();
+        const bool canDup = item >= slotItemBase || (item != Stereo && item != MixFit);
+        m.addItem (1, tr ("duplicate", lang), canDup);
+        m.addItem (2, tr ("moveLeft", lang), inOrder && pos > 0);
+        m.addItem (3, tr ("moveRight", lang), inOrder && pos + 1 < (int) ord.size());
+        if (item >= slotItemBase) { m.addSeparator(); m.addItem (4, tr ("remove", lang)); }
+        Component::SafePointer<TileStrip> safe (this);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&t), [safe, item, pos] (int r)
+        {
+            if (safe == nullptr || r == 0) return;
+            auto& pr = safe->p;
+            if (r == 1)
+            {
+                const int made = pr.duplicateItem (item);
+                if (made < 0) AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "VOCALIZER", tr ("slotsFull", safe->lang));
+                else if (safe->onSelect) safe->onSelect (made);
+            }
+            else if (r == 2) pr.moveItem (pos, pos - 1);
+            else if (r == 3) pr.moveItem (pos, pos + 1);
+            else if (r == 4) pr.removeEffect (item);
+        });
+    }
+
+private:
+    void makeTile (int it)
+    {
+        auto t = std::make_unique<ChainTile> (p, it, *this);
+        addAndMakeVisible (*t);
+        tiles.push_back (std::move (t));
+    }
+
+    int numMovable() const { return (int) p.getOrder().size(); }
+    int xForIndex (int i) const { return i * (tileW + gap); }
+
+    int indexForX (int centreX, int draggedItem) const
+    {
+        // position among the other movable tiles
+        int idx = 0;
+        for (auto& t : tiles)
+        {
+            if (t->item == draggedItem || ! t->canMove()) continue;
+            if (t->getBounds().getCentreX() < centreX) ++idx;
+        }
+        return jlimit (0, numMovable() - 1, idx);
+    }
+
+    void layout()
+    {
+        int x = 0;
+        for (auto& t : tiles)
+        {
+            if (t->item == MixFit) continue;
+            t->setBounds (x, 0, tileW, tileH);
+            x += tileW + gap;
+        }
+        addTile.setBounds (x, 0, addW, tileH);
+        x += addW + gap;
+        for (auto& t : tiles)
+            if (t->item == MixFit) { t->setBounds (x, 0, tileW, tileH); x += tileW; }
+        setSize (std::max (x, viewport.getMaximumVisibleWidth()), tileH);
+        // centre the row when it is narrower than the window
+        if (x < viewport.getMaximumVisibleWidth())
+        {
+            const int off = (viewport.getMaximumVisibleWidth() - x) / 2;
+            for (auto* c : getChildren()) c->setTopLeftPosition (c->getX() + off, 0);
+        }
+    }
+
+    void showAddMenu()
+    {
+        PopupMenu m;
+        for (int t = FxEQ; t < NumFxTypes; ++t)
+            m.addItem (t, u8 (lang == Lang::CZ ? fxSpec (t).cz : fxSpec (t).en));
+        Component::SafePointer<TileStrip> safe (this);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&addTile), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            const int made = safe->p.addEffect (r);
+            if (made < 0) AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "VOCALIZER", tr ("slotsFull", safe->lang));
+            else if (safe->onSelect) safe->onSelect (made);
+        });
+    }
+
+    VocalizerProcessor& p;
+    Viewport& viewport;
+    std::vector<std::unique_ptr<ChainTile>> tiles;
+    AddTile addTile;
+    ChainTile* dragTile = nullptr;
+    int grabOffset = 0, dropIndex = -1, dropX = -1, selected = EQ;
+    bool help = false;
+    Lang lang = Lang::EN;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -295,7 +605,7 @@ private:
 class ParamSegment : public Component
 {
 public:
-    ParamSegment (VocalizerProcessor& proc, const char* paramId, std::initializer_list<const char*> labels)
+    ParamSegment (VocalizerProcessor& proc, const String& paramId, std::initializer_list<const char*> labels)
         : p (proc), pid (paramId)
     {
         int i = 0;
@@ -340,12 +650,12 @@ private:
         sync();
     }
     VocalizerProcessor& p;
-    const char* pid;
+    String pid;
     std::vector<std::unique_ptr<TextButton>> buttons;
 };
 
 // ------------------------------------------------------------------------------------------------
-// Detail panel: picture of what the module does + its controls (Simple: up to 3 sliders, Advanced: all)
+// Detail panel: picture of what the selected module / effect does + its controls
 // ------------------------------------------------------------------------------------------------
 class DetailPanel : public Component, private ComboBox::Listener
 {
@@ -355,57 +665,91 @@ public:
         resetBtn.getProperties().set ("style", "ghost");
         resetBtn.getProperties().set ("fontSize", 12.0);
         resetBtn.setColour (TextButton::textColourOffId, col::accentLt);
-        resetBtn.onClick = [this] { if (module >= 0) p.resetModuleToAuto (module); };
+        resetBtn.onClick = [this]
+        {
+            if (slot >= 0) p.resetEffect (item);
+            else if (module >= 0) p.resetModuleToAuto (module);
+        };
         addAndMakeVisible (resetBtn);
         sourceBox.addListener (this);
         addChildComponent (sourceBox);
     }
 
-    void rebuild (int m, bool advanced, Lang l)
+    void rebuild (int newItem, bool advanced, Lang l)
     {
-        module = m; adv = advanced; lang = l;
-        atts.clear(); sliders.clear(); shown.clear();
-        bigAtt.reset(); bigKnob.reset(); segment.reset();
-        resetBtn.setButtonText (tr ("resetAuto", lang));
+        item = newItem; adv = advanced; lang = l;
+        slot = item >= slotItemBase ? item - slotItemBase : -1;
+        module = slot >= 0 ? -1 : item;
+        fxType = slot >= 0 ? p.getSlotType (slot) : FxNone;
+        atts.clear(); sliders.clear(); shown.clear(); shownIds.clear();
+        bigAtt.reset(); bigKnob.reset(); segment.reset(); bigDef = nullptr;
+        specPre.clear(); specPost.clear();
+        resetBtn.setButtonText (tr (slot >= 0 ? "resetFx" : "resetAuto", lang));
 
-        for (auto* d : paramsOf (m))
-            if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode)
-                shown.push_back (d);
-
-        for (auto* d : shown)
+        if (slot < 0)
         {
+            for (auto* d : paramsOf (module))
+                if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode)
+                    { shown.push_back (d); shownIds.push_back (d->id); }
+        }
+        else
+        {
+            const auto& sp = fxSpec (fxType);
+            for (int j = 0; j < (int) sp.params.size(); ++j)
+            {
+                const auto& d = sp.params[(size_t) j];
+                if ((adv || d.simple) && d.unit != Unit::SatType)
+                    { shown.push_back (&d); shownIds.push_back (slotParamId (slot, j)); }
+            }
+        }
+
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            auto* d = shown[i];
+            const float resetTo = slot >= 0 ? fxToNorm (*d, d->def) : d->def;
             auto s = std::make_unique<Slider>();
-            if (adv) setupRotary (*s, d);
+            if (adv) setupRotary (*s, nullptr);
             else
             {
                 s->setSliderStyle (Slider::LinearHorizontal);
                 s->setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
-                s->setDoubleClickReturnValue (true, d->def);
             }
+            s->setDoubleClickReturnValue (true, resetTo);
             addAndMakeVisible (*s);
-            atts.push_back (std::make_unique<SliderAtt> (p.apvts, d->id, *s));
+            atts.push_back (std::make_unique<SliderAtt> (p.apvts, shownIds[i], *s));
             sliders.push_back (std::move (s));
         }
 
-        if (m == Sat)    segment = std::make_unique<ParamSegment> (p, "st_type", std::initializer_list<const char*> { "Tube", "Overdrive" });
-        if (m == MixFit) segment = std::make_unique<ParamSegment> (p, "mf_mode", std::initializer_list<const char*> { "Sidechain", "Frequency" });
+        if (module == Sat)    segment = std::make_unique<ParamSegment> (p, "st_type", std::initializer_list<const char*> { "Tube", "Overdrive" });
+        if (module == MixFit) segment = std::make_unique<ParamSegment> (p, "mf_mode", std::initializer_list<const char*> { "Sidechain", "Frequency" });
+        if (fxType == FxSat)  segment = std::make_unique<ParamSegment> (p, slotParamId (slot, 1), std::initializer_list<const char*> { "Tube", "Overdrive" });
         if (segment) addAndMakeVisible (*segment);
-        sourceBox.setVisible (m == MixFit);
-        if (m == MixFit) refreshSources (true);
+        sourceBox.setVisible (module == MixFit);
+        if (module == MixFit) refreshSources (true);
 
-        if (m == DeEss || m == Comp || m == Sat || m == Delay || m == Stereo)
+        auto makeBig = [this] (const ParamDef* d, const String& pid, float resetTo)
         {
-            for (auto* d : paramsOf (m))
-                if (d->tile)
-                {
-                    bigDef = d;
-                    bigKnob = std::make_unique<Slider>();
-                    setupRotary (*bigKnob, d);
-                    bigKnob->setColour (Slider::backgroundColourId, col::panel);
-                    addAndMakeVisible (*bigKnob);
-                    bigAtt = std::make_unique<SliderAtt> (p.apvts, d->id, *bigKnob);
-                    break;
-                }
+            bigDef = d; bigId = pid;
+            bigKnob = std::make_unique<Slider>();
+            setupRotary (*bigKnob, nullptr);
+            bigKnob->setDoubleClickReturnValue (true, resetTo);
+            bigKnob->setColour (Slider::backgroundColourId, col::panel);
+            addAndMakeVisible (*bigKnob);
+            bigAtt = std::make_unique<SliderAtt> (p.apvts, pid, *bigKnob);
+        };
+        if (module == DeEss || module == Comp || module == Sat || module == Delay || module == Stereo)
+        {
+            for (auto* d : paramsOf (module))
+                if (d->tile) { makeBig (d, d->id, d->def); break; }
+        }
+        if (slot >= 0 && fxType != FxEQ && fxType != FxReverb)
+        {
+            const auto& sp = fxSpec (fxType);
+            if (sp.tileParam >= 0)
+            {
+                const auto& d = sp.params[(size_t) sp.tileParam];
+                makeBig (&d, slotParamId (slot, sp.tileParam), fxToNorm (d, d.def));
+            }
         }
         resized();
         repaint();
@@ -419,6 +763,11 @@ public:
             computeSpectrum (p.chain.tapPreEq, specPre);
             computeSpectrum (p.chain.tapPostEq, specPost);
         }
+        else if (fxType == FxEQ)
+        {
+            computeSpectrum (p.chain.fx[slot].tapPre, specPre);
+            computeSpectrum (p.chain.fx[slot].tapPost, specPost);
+        }
         if (segment && ++slowTick % 10 == 0) segment->sync();
         if (module == MixFit && slowTick % 15 == 0) refreshSources (false);
     }
@@ -426,21 +775,22 @@ public:
     void paint (Graphics& g) override
     {
         drawPanel (g, getLocalBounds().toFloat());
-        if (module < 0) return;
-        const auto& txt = moduleText (module, lang);
+        if (module < 0 && slot < 0) return;
 
         g.setFont (sans (20.0f, true));
         g.setColour (col::text);
-        const String title = u8 (txt.name);
+        const String title = itemName (p, item, lang);
         g.drawText (title, pad, 16, 300, 30, Justification::centredLeft);
         const float tw = GlyphArrangement::getStringWidth (sans (20.0f, true), title);
-        if (module != MixFit)
+        const bool isEq = module == EQ || fxType == FxEQ;
+        if (module != MixFit && ! isEq)
         {
             g.setFont (sans (13.0f));
             g.setColour (col::muted);
-            g.drawText (u8 (txt.shortText), (int) (pad + tw + 12), 16, 300, 30, Justification::centredLeft);
+            g.drawText (slot >= 0 ? tr ("extraFx", lang) : u8 (moduleText (module, lang).shortText),
+                        (int) (pad + tw + 12), 16, 300, 30, Justification::centredLeft);
         }
-        if (module == EQ) drawEqLegend (g);
+        if (isEq) drawEqLegend (g);
         if (module == MixFit)
         {
             g.setFont (sans (12.0f)); g.setColour (col::muted);
@@ -451,7 +801,9 @@ public:
         g.fillRoundedRectangle (visual, 8.0f);
         nodes.clear();
         if (module == EQ) drawEq (g);
+        else if (fxType == FxEQ) drawFxEq (g);
         else if (module == Reverb) drawReverbEq (g);
+        else if (fxType == FxReverb) drawFxReverb (g);
         else if (module == Input) drawInput (g);
         else if (module == MixFit) drawFit (g);
         else drawPlain (g);
@@ -462,18 +814,19 @@ public:
             auto sb = sliders[i]->getBounds().toFloat();
             if (adv)
             {
-                auto lr = Rectangle<float> (sb.getCentreX() - 55, sb.getBottom() + 4, 110, 14);
+                const float lw = std::max (64.0f, colW);
+                auto lr = Rectangle<float> (sb.getCentreX() - lw * 0.5f, sb.getBottom() + 3, lw, 14);
                 g.setFont (sans (11.0f)); g.setColour (col::muted);
-                g.drawText (paramLabel (*shown[i], lang), lr, Justification::centred);
+                g.drawFittedText (paramLabel (*shown[i], lang), lr.toNearestInt(), Justification::centred, 1, 0.75f);
                 g.setFont (mono (12.0f)); g.setColour (col::text);
-                g.drawText (paramText (p, shown[i]->id), lr.translated (0, 15), Justification::centred);
+                g.drawText (paramText (p, shownIds[i]), lr.translated (0, 15), Justification::centred);
             }
             else
             {
                 g.setFont (sans (13.0f)); g.setColour (col::text);
                 g.drawText (paramLabel (*shown[i], lang), Rectangle<float> ((float) pad, sb.getY(), labelW, sb.getHeight()), Justification::centredLeft);
                 g.setFont (mono (13.0f));
-                g.drawText (paramText (p, shown[i]->id), Rectangle<float> ((float) getWidth() - pad - valueW, sb.getY(), valueW, sb.getHeight()), Justification::centredRight);
+                g.drawText (paramText (p, shownIds[i]), Rectangle<float> ((float) getWidth() - pad - valueW, sb.getY(), valueW, sb.getHeight()), Justification::centredRight);
             }
         }
     }
@@ -492,100 +845,166 @@ public:
         if (module == MixFit)
             sourceBox.setBounds (headerRight - 210, 16, 210, 30);
 
-        visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, 210);
+        const int count = (int) sliders.size();
+        const bool twoRows = adv && count > 9;
+        visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, twoRows ? 190.0f : 210.0f);
         if (bigKnob)
             bigKnob->setBounds ((int) visual.getCentreX() - 170, (int) visual.getCentreY() - 65, 130, 130);
 
-        const int top = (int) visual.getBottom() + 18;
+        const int top = (int) visual.getBottom() + 14;
         if (adv)
         {
-            const int count = (int) sliders.size();
-            const int colW = std::min (120, (int) visual.getWidth() / std::max (1, count));
-            const int startX = (int) visual.getCentreX() - colW * count / 2;
+            const int perRow = twoRows ? (count + 1) / 2 : count;
+            colW = (float) std::min (120, (int) visual.getWidth() / std::max (1, perRow));
             for (int i = 0; i < count; ++i)
-                sliders[(size_t) i]->setBounds (startX + i * colW + colW / 2 - 27, top, 54, 54);
+            {
+                const int row = twoRows && i >= perRow ? 1 : 0;
+                const int col = row == 1 ? i - perRow : i;
+                const int inRow = row == 1 ? count - perRow : perRow;
+                const int startX = (int) visual.getCentreX() - (int) colW * inRow / 2;
+                sliders[(size_t) i]->setBounds (startX + col * (int) colW + (int) colW / 2 - 25, top + row * 86, 50, 50);
+            }
         }
         else
             for (size_t i = 0; i < sliders.size(); ++i)
                 sliders[i]->setBounds (pad + (int) labelW + 12, top + (int) i * 44, w - 2 * pad - (int) labelW - (int) valueW - 24, 34);
     }
 
-    // ---------- dragging the points of the EQ / reverb EQ graphs ----------
+    // ---------- dragging the points of the EQ graphs ----------
+    // plain drag: sideways = frequency, up/down = gain; Alt/Option + drag (or the wheel) = Q
     void mouseMove (const MouseEvent& e) override
     {
-        setMouseCursor (hitNode (e.position) >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+        const int n = hitNode (e.position);
+        setMouseCursor (n >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+        if (n != hoverNode) { hoverNode = n; repaint(); }
     }
+    void mouseExit (const MouseEvent&) override { if (hoverNode >= 0) { hoverNode = -1; repaint(); } }
 
     void mouseDown (const MouseEvent& e) override
     {
         dragNode = hitNode (e.position);
         if (dragNode < 0) return;
-        for (auto* id : { nodes[(size_t) dragNode].xParam, nodes[(size_t) dragNode].yParam })
-            if (id != nullptr) if (auto* prm = p.apvts.getParameter (id)) prm->beginChangeGesture();
+        dragNodeData = nodes[(size_t) dragNode];
+        dragRange = graphRange;
+        anchor (e);
+        for (auto* np : { &dragNodeData.x, &dragNodeData.y, &dragNodeData.q })
+            if (np->valid()) if (auto* prm = p.apvts.getParameter (np->pid)) prm->beginChangeGesture();
     }
 
     void mouseDrag (const MouseEvent& e) override
     {
-        if (dragNode < 0 || dragNode >= (int) nodes.size()) return;
-        const auto& nd = nodes[(size_t) dragNode];
-        if (nd.xParam != nullptr)
-            setRaw (nd.xParam, (float) freqAt (e.position.x));
-        if (nd.yParam != nullptr)
+        if (dragNode < 0) return;
+        const bool alt = e.mods.isAltDown();
+        if (alt != altMode) anchor (e);       // switching mode mid-drag continues from where the point is
+        const auto v = graphArea();
+        const float dx = e.position.x - anchorPos.x, dy = e.position.y - anchorPos.y;
+        auto& nd = dragNodeData;
+        if (alt)
         {
-            float db = dbAt (e.position.y);
-            if (nd.yScale > 0.01f) db /= nd.yScale;        // EQ Mix scales the gains
-            setRaw (nd.yParam, db);
+            if (nd.q.valid())
+                npSet (nd.q, anchorQ * std::pow (2.0f, -dy / 45.0f));   // up = narrower (higher Q)
+        }
+        else
+        {
+            if (nd.x.valid())
+                npSet (nd.x, anchorX * std::pow (10.0f, 3.0f * dx / v.getWidth()));
+            if (nd.y.valid())
+            {
+                const float scale = nd.yScale > 0.01f ? nd.yScale : 1.0f;    // EQ Mix scales the gains
+                npSet (nd.y, anchorY - dy / (v.getHeight() * 0.5f) * dragRange / scale);
+            }
         }
         repaint();
     }
 
     void mouseUp (const MouseEvent&) override
     {
-        if (dragNode >= 0 && dragNode < (int) nodes.size())
-            for (auto* id : { nodes[(size_t) dragNode].xParam, nodes[(size_t) dragNode].yParam })
-                if (id != nullptr) if (auto* prm = p.apvts.getParameter (id)) prm->endChangeGesture();
+        if (dragNode >= 0)
+            for (auto* np : { &dragNodeData.x, &dragNodeData.y, &dragNodeData.q })
+                if (np->valid()) if (auto* prm = p.apvts.getParameter (np->pid)) prm->endChangeGesture();
         dragNode = -1;
+        repaint();
+    }
+
+    void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override
+    {
+        const int n = hitNode (e.position);
+        if (n < 0 || ! nodes[(size_t) n].q.valid()) { Component::mouseWheelMove (e, w); return; }
+        const auto& q = nodes[(size_t) n].q;
+        if (auto* prm = p.apvts.getParameter (q.pid))
+        {
+            prm->beginChangeGesture();
+            npSet (q, npGet (q) * std::pow (2.0f, (w.deltaY + w.deltaX) * (w.isReversed ? -1.0f : 1.0f) * 1.5f));
+            prm->endChangeGesture();
+        }
+        repaint();
     }
 
     void mouseDoubleClick (const MouseEvent& e) override
     {
         const int n = hitNode (e.position);
         if (n < 0) return;
-        for (auto* id : { nodes[(size_t) n].xParam, nodes[(size_t) n].yParam })
-            if (id != nullptr)
-                if (auto* d = findDef (id))
-                    if (auto* prm = p.apvts.getParameter (id))
-                    {
-                        prm->beginChangeGesture();
-                        prm->setValueNotifyingHost (prm->convertTo0to1 (d->def));
-                        prm->endChangeGesture();
-                    }
+        const auto nd = nodes[(size_t) n];
+        for (auto* np : { &nd.x, &nd.y, &nd.q })
+            if (np->valid())
+                if (auto* prm = p.apvts.getParameter (np->pid))
+                {
+                    prm->beginChangeGesture();
+                    npSet (*np, npDef (*np)->def);
+                    prm->endChangeGesture();
+                }
     }
 
 private:
-    struct Node { float x, y; const char* xParam; const char* yParam; float yScale; };
+    // a graph point controls up to three parameters (core: real units, extra slot: 0..1 + spec)
+    struct NodeParam
+    {
+        String pid; const ParamDef* fx = nullptr;
+        bool valid() const { return pid.isNotEmpty(); }
+    };
+    struct NodeData { float px = 0, py = 0; NodeParam x, y, q; float yScale = 1; String label; };
+
+    NodeParam core (const char* id) const { return { id, nullptr }; }
+    NodeParam fxp (int j) const { return { slotParamId (slot, j), &fxSpec (fxType).params[(size_t) j] }; }
+    const ParamDef* npDef (const NodeParam& n) const { return n.fx != nullptr ? n.fx : findDef (n.pid); }
+    float npGet (const NodeParam& n) const
+    {
+        const float raw = p.apvts.getRawParameterValue (n.pid)->load();
+        return n.fx != nullptr ? fxToValue (*n.fx, raw) : raw;
+    }
+    void npSet (const NodeParam& n, float v)
+    {
+        auto* d = npDef (n);
+        if (d == nullptr) return;
+        v = jlimit (d->min, d->max, v);
+        if (auto* prm = p.apvts.getParameter (n.pid))
+            prm->setValueNotifyingHost (n.fx != nullptr ? fxToNorm (*n.fx, v) : prm->convertTo0to1 (v));
+    }
+
+    void anchor (const MouseEvent& e)
+    {
+        altMode = e.mods.isAltDown();
+        anchorPos = e.position;
+        if (dragNodeData.x.valid()) anchorX = npGet (dragNodeData.x);
+        if (dragNodeData.y.valid()) anchorY = npGet (dragNodeData.y);
+        if (dragNodeData.q.valid()) anchorQ = npGet (dragNodeData.q);
+    }
 
     int hitNode (Point<float> pos) const
     {
         int best = -1; float bestD = 15.0f;
         for (size_t i = 0; i < nodes.size(); ++i)
         {
-            const float d = pos.getDistanceFrom ({ nodes[i].x, nodes[i].y });
+            const float d = pos.getDistanceFrom ({ nodes[i].px, nodes[i].py });
             if (d < bestD) { bestD = d; best = (int) i; }
         }
         return best;
     }
     Rectangle<float> graphArea() const { return visual.reduced (0, 6); }
-    double freqAt (float x) const { auto v = graphArea(); return 20.0 * std::pow (10.0, 3.0 * jlimit (0.0f, 1.0f, (x - v.getX()) / v.getWidth())); }
-    float dbAt (float y) const { auto v = graphArea(); return (v.getCentreY() - y) / (v.getHeight() * 0.5f) * 15.0f; }
+    float range() const { return dragNode >= 0 ? dragRange : graphRange; }
     float xOfF (double f) const { auto v = graphArea(); return v.getX() + (float) (std::log10 (f / 20.0) / 3.0) * v.getWidth(); }
-    float yOfDb (double db) const { auto v = graphArea(); return v.getCentreY() - (float) (db / 15.0) * v.getHeight() * 0.5f; }
+    float yOfDb (double db) const { auto v = graphArea(); return v.getCentreY() - (float) (db / range()) * v.getHeight() * 0.5f; }
 
-    void setRaw (const char* pid, float value)
-    {
-        if (auto* prm = p.apvts.getParameter (pid))
-            prm->setValueNotifyingHost (prm->convertTo0to1 (value));
-    }
     float get (const char* pid) const { return p.apvts.getRawParameterValue (pid)->load(); }
 
     static double magOf (std::initializer_list<const dsp::Biquad*> filters, double f, double sr)
@@ -599,17 +1018,34 @@ private:
         return 20.0 * std::log10 (std::max (m, 1e-6));
     }
 
+    // the dB scale of the graph grows with the EQ (no limit on boost/cut); frozen while dragging
+    template <typename Mag>
+    void updateRange (Mag mag, std::initializer_list<float> gains)
+    {
+        if (dragNode >= 0) return;
+        double need = 0;   // boosts of the curve + every band gain (cut slopes of low/high cut don't count)
+        for (double f = 25.0; f < 20000.0; f *= 1.12) need = std::max (need, mag (f));
+        for (float gdb : gains) need = std::max (need, (double) std::abs (gdb));
+        graphRange = need <= 15.0 ? 18.0f : (float) std::min (42.0, std::ceil ((need + 3.0) / 6.0) * 6.0);
+    }
+
     void drawGrid (Graphics& g)
     {
         const auto v = graphArea();
         g.setColour (col::borderDim);
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
             g.drawVerticalLine ((int) xOfF (f), v.getY(), v.getBottom());
+        const float half = range() * 0.5f;
+        for (float db : { half, -half })
+            g.drawHorizontalLine ((int) yOfDb (db), v.getX(), v.getRight());
         g.setColour (col::border);
         g.drawHorizontalLine ((int) yOfDb (0), v.getX(), v.getRight());
+        g.setColour (col::muted.withAlpha (0.8f)); g.setFont (mono (9.5f));
+        for (float db : { half, -half })
+            g.drawText ((db > 0 ? "+" : u8 ("\xe2\x88\x92")) + String (roundToInt (std::abs (db))), Rectangle<float> (v.getRight() - 34, yOfDb (db) - 12, 30, 11), Justification::centredRight);
     }
 
-    void drawFreqLabels (Graphics& g)
+    void drawFreqLabels (Graphics& g, bool qHint)
     {
         const auto v = graphArea();
         g.setColour (col::muted); g.setFont (mono (10.0f));
@@ -617,11 +1053,16 @@ private:
         const char* labelTxt[] = { "100", "1k", "10k" };
         for (int i = 0; i < 3; ++i)
             g.drawText (labelTxt[i], Rectangle<float> (xOfF (labelHz[i]) - 20, v.getBottom() - 14, 40, 12), Justification::centred);
+        if (qHint)
+        {
+            g.setFont (sans (10.5f)); g.setColour (col::muted.withAlpha (0.8f));
+            g.drawText (tr ("qHint", lang), Rectangle<float> (v.getX() + 8, v.getBottom() - 15, 220, 12), Justification::centredLeft);
+        }
     }
 
-    // curve + fill + draggable numbered points
+    // curve + fill + draggable numbered points (+ readout of the point being dragged / hovered)
     template <typename Mag>
-    void drawCurveAndNodes (Graphics& g, Mag mag, bool on, const std::vector<std::tuple<double, const char*, const char*, float, String>>& pts)
+    void drawCurveAndNodes (Graphics& g, Mag mag, bool on, const std::vector<NodeData>& pts)
     {
         const auto v = graphArea();
         Path curve, fill;
@@ -641,34 +1082,49 @@ private:
         g.setColour (on ? col::accent : col::muted);
         g.strokePath (curve, PathStrokeType (2.5f));
 
-        for (auto& [f, xp, yp, yScale, label] : pts)
+        for (auto nd : pts)
         {
-            const float x = xOfF (f), y = jlimit (v.getY() + 9, v.getBottom() - 9, yOfDb (on ? mag (f) : 0.0));
-            const bool active = dragNode >= 0 && dragNode == (int) nodes.size();
-            g.setColour (active ? col::accent : col::bg); g.fillEllipse (x - 10, y - 10, 20, 20);
-            g.setColour (col::accent); g.drawEllipse (x - 10, y - 10, 20, 20, 2.0f);
+            const double f = nd.x.valid() ? (double) npGet (nd.x) : 10000.0;
+            nd.px = jlimit (v.getX() + 9, v.getRight() - 9, xOfF (f));
+            nd.py = jlimit (v.getY() + 9, v.getBottom() - 9, yOfDb (on ? mag (f) : 0.0));
+            const int idx = (int) nodes.size();
+            const bool active = dragNode == idx;
+            g.setColour (active ? col::accent : col::bg); g.fillEllipse (nd.px - 10, nd.py - 10, 20, 20);
+            g.setColour (hoverNode == idx ? col::accentLt : col::accent); g.drawEllipse (nd.px - 10, nd.py - 10, 20, 20, 2.0f);
             g.setColour (col::text); g.setFont (mono (10.0f));
-            g.drawText (label, Rectangle<float> (x - 10, y - 10, 20, 20), Justification::centred);
-            nodes.push_back ({ x, y, xp, yp, yScale });
+            g.drawText (nd.label, Rectangle<float> (nd.px - 10, nd.py - 10, 20, 20), Justification::centred);
+            nodes.push_back (nd);
+        }
+
+        {
+            String pos;
+            for (auto& n : nodes) pos << n.px << " " << n.py << ";";
+            getProperties().set ("nodes", pos);
+        }
+        const int show = dragNode >= 0 ? dragNode : hoverNode;
+        if (show >= 0 && show < (int) nodes.size())
+        {
+            const auto& nd = nodes[(size_t) show];
+            String t;
+            if (nd.x.valid()) t << paramTextFor (nd.x);
+            if (nd.y.valid()) t << (t.isEmpty() ? "" : "  ") << paramTextFor (nd.y);
+            if (nd.q.valid()) t << (t.isEmpty() ? "" : "  ") << paramTextFor (nd.q);
+            g.setFont (mono (10.5f));
+            const float tw = GlyphArrangement::getStringWidth (mono (10.5f), t) + 14;
+            const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, nd.px - tw * 0.5f);
+            const float y = nd.py > v.getCentreY() ? nd.py - 36 : nd.py + 16;
+            g.setColour (col::bg.withAlpha (0.92f)); g.fillRoundedRectangle (x, y, tw, 18, 4);
+            g.setColour (col::accentLt); g.drawRoundedRectangle (x, y, tw, 18, 4, 1.0f);
+            g.drawText (t, Rectangle<float> (x, y, tw, 18), Justification::centred);
         }
     }
 
-    // --- EQ: live spectrum before/after + EQ curve with draggable points ---
-    void drawEq (Graphics& g)
+    String paramTextFor (const NodeParam& n) const { return paramText (p, n.pid); }
+
+    // spectrum (before grey, after purple, change orange/blue) - shared by the core EQ and extra EQs
+    void drawSpectrum (Graphics& g, bool on)
     {
-        const double sr = 48000.0;
-        const bool on = get ("eq_on") > 0.5f;
-        const float mix = get ("eq_mix");
-        dsp::Biquad h1, h2, mud, pres, air;
-        h1.highpass (sr, get ("eq_lowcut"), 0.54); h2.highpass (sr, get ("eq_lowcut"), 1.31);
-        mud.peak (sr, get ("eq_mud_freq"), 1.0, get ("eq_mud") * mix);
-        pres.peak (sr, get ("eq_pres_freq"), 0.9, get ("eq_pres") * mix);
-        air.highShelf (sr, 10000.0, get ("eq_air") * mix);
-        auto mag = [&] (double f) { return magOf ({ &h1, &h2, &mud, &pres, &air }, f, sr); };
         const auto v = graphArea();
-
-        drawGrid (g);
-
         auto specPath = [&] (const std::vector<float>& spec, bool closed)
         {
             Path path;
@@ -690,7 +1146,6 @@ private:
             g.setColour (preColour.withAlpha (0.75f));
             g.strokePath (specPath (specPre, false), PathStrokeType (1.0f));
         }
-        // what the EQ changed: area between "before" and "after" - orange = reduced, blue = boosted
         if (specPre.size() > 1 && specPost.size() == specPre.size() && on)
         {
             const int pts = (int) specPre.size();
@@ -716,58 +1171,138 @@ private:
             g.setColour (col::accentLt.withAlpha (0.9f));
             g.strokePath (specPath (specPost, false), PathStrokeType (1.6f));
         }
-
-        drawCurveAndNodes (g, mag, on, {
-            { (double) get ("eq_lowcut"), "eq_lowcut", nullptr, 0.0f, "1" },
-            { (double) get ("eq_mud_freq"), "eq_mud_freq", "eq_mud", mix, "2" },
-            { (double) get ("eq_pres_freq"), "eq_pres_freq", "eq_pres", mix, "3" },
-            { 10000.0, nullptr, "eq_air", mix, "4" } });
-
-        if (on)
-        {
-            double minDb = 0, maxDb = 0, minF = 0, maxF = 0;
-            for (double f = 30.0; f <= 16000.0; f *= 1.02)
-            {
-                const double m = mag (f);
-                if (f > std::max (40.0, (double) get ("eq_lowcut") * 1.6) && m < minDb) { minDb = m; minF = f; }
-                if (m > maxDb) { maxDb = m; maxF = f; }
-            }
-            auto tag = [&] (double f, double db, Colour c)
-            {
-                const String t = (db > 0 ? "+" : String::fromUTF8 ("\xe2\x88\x92")) + String (std::abs (db), 1) + " dB @ "
-                               + (f >= 1000.0 ? String (f / 1000.0, 1) + "k" : String (roundToInt (f))) + " Hz";
-                g.setFont (mono (10.5f));
-                const float tw = GlyphArrangement::getStringWidth (mono (10.5f), t) + 12;
-                const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, xOfF (f) - tw * 0.5f);
-                const float y = db < 0 ? v.getBottom() - 38 : v.getY() + 6;
-                g.setColour (col::bg.withAlpha (0.85f)); g.fillRoundedRectangle (x, y, tw, 16, 4);
-                g.setColour (c); g.drawRoundedRectangle (x, y, tw, 16, 4, 1.0f);
-                g.drawText (t, Rectangle<float> (x, y, tw, 16), Justification::centred);
-            };
-            if (minDb < -0.5) tag (minF, minDb, cutColour);
-            if (maxDb > 0.5)  tag (maxF, maxDb, boostColour);
-        }
-        drawFreqLabels (g);
     }
 
-    // --- Reverb: the reverb's EQ with draggable points (low cut, mid, high cut) + size/mix knob info ---
+    template <typename Mag>
+    void drawExtremes (Graphics& g, Mag mag, double minFreqForCut)
+    {
+        const auto v = graphArea();
+        double minDb = 0, maxDb = 0, minF = 0, maxF = 0;
+        for (double f = 30.0; f <= 16000.0; f *= 1.02)
+        {
+            const double m = mag (f);
+            if (f > minFreqForCut && m < minDb) { minDb = m; minF = f; }
+            if (m > maxDb) { maxDb = m; maxF = f; }
+        }
+        auto tag = [&] (double f, double db, Colour c)
+        {
+            const String t = (db > 0 ? "+" : String::fromUTF8 ("\xe2\x88\x92")) + String (std::abs (db), 1) + " dB @ "
+                           + (f >= 1000.0 ? String (f / 1000.0, 1) + "k" : String (roundToInt (f))) + " Hz";
+            g.setFont (mono (10.5f));
+            const float tw = GlyphArrangement::getStringWidth (mono (10.5f), t) + 12;
+            const float x = jlimit (v.getX() + 2, v.getRight() - tw - 2, xOfF (f) - tw * 0.5f);
+            // keep the tag clear of the point sitting on the peak
+            const float py = yOfDb (db);
+            const float y = db < 0 ? std::min (v.getBottom() - 38, py - 32) : std::max (v.getY() + 6, py + 16);
+            g.setColour (col::bg.withAlpha (0.85f)); g.fillRoundedRectangle (x, y, tw, 16, 4);
+            g.setColour (c); g.drawRoundedRectangle (x, y, tw, 16, 4, 1.0f);
+            g.drawText (t, Rectangle<float> (x, y, tw, 16), Justification::centred);
+        };
+        if (minDb < -0.5) tag (minF, minDb, cutColour);
+        if (maxDb > 0.5)  tag (maxF, maxDb, boostColour);
+    }
+
+    dsp::Settings eqSettings() const
+    {
+        dsp::Settings s;
+        s.eqMix = get ("eq_mix"); s.lowCut = get ("eq_lowcut"); s.lowCutQ = get ("eq_lowcut_q");
+        s.mud = get ("eq_mud"); s.mudFreq = get ("eq_mud_freq"); s.mudQ = get ("eq_mud_q");
+        s.pres = get ("eq_pres"); s.presFreq = get ("eq_pres_freq"); s.presQ = get ("eq_pres_q");
+        s.air = get ("eq_air"); s.airFreq = get ("eq_air_freq"); s.airQ = get ("eq_air_q");
+        s.rvLowcut = get ("rv_lowcut"); s.rvLowcutQ = get ("rv_lowcut_q"); s.rvHighcut = get ("rv_highcut"); s.rvHighcutQ = get ("rv_highcut_q");
+        s.rvMid = get ("rv_mid"); s.rvMidFreq = get ("rv_mid_freq"); s.rvMidQ = get ("rv_mid_q");
+        return s;
+    }
+
+    // --- core EQ: live spectrum before/after + EQ curve with draggable points ---
+    void drawEq (Graphics& g)
+    {
+        const double sr = 48000.0;
+        const bool on = get ("eq_on") > 0.5f;
+        const auto s = eqSettings();
+        dsp::Biquad h1, h2, mud, pres, air;
+        dsp::Chain::eqFilters (sr, s, h1, h2, mud, pres, air);
+        auto mag = [&] (double f) { return magOf ({ &h1, &h2, &mud, &pres, &air }, f, sr); };
+        updateRange (mag, { s.mud * s.eqMix, s.pres * s.eqMix, s.air * s.eqMix });
+        drawGrid (g);
+        drawSpectrum (g, on);
+        const float mix = s.eqMix;
+        drawCurveAndNodes (g, mag, on, {
+            { 0, 0, core ("eq_lowcut"), {}, core ("eq_lowcut_q"), 0.0f, "1" },
+            { 0, 0, core ("eq_mud_freq"), core ("eq_mud"), core ("eq_mud_q"), mix, "2" },
+            { 0, 0, core ("eq_pres_freq"), core ("eq_pres"), core ("eq_pres_q"), mix, "3" },
+            { 0, 0, core ("eq_air_freq"), core ("eq_air"), core ("eq_air_q"), mix, "4" } });
+        if (on) drawExtremes (g, mag, std::max (40.0, (double) s.lowCut * 1.6));
+        drawFreqLabels (g, true);
+    }
+
+    // --- extra EQ: same picture, its own five points ---
+    void drawFxEq (Graphics& g)
+    {
+        const double sr = 48000.0;
+        const bool on = p.apvts.getRawParameterValue (slotOnId (slot))->load() > 0.5f;
+        float v[slotParams] {};
+        for (int j = 0; j < (int) fxSpec (FxEQ).params.size(); ++j) v[j] = p.getSlotValue (slot, j);
+        dsp::Biquad f[6];
+        dsp::FxUnit::eqFilters (sr, v, f);
+        const bool lc = v[0] > 20.5f, hc = v[10] < 19900.0f;
+        auto mag = [&] (double fr)
+        {
+            double m = magOf ({ &f[1], &f[2], &f[3] }, fr, sr);
+            if (lc) m += magOf ({ &f[0] }, fr, sr);
+            if (hc) m += magOf ({ &f[4] }, fr, sr);
+            return m;
+        };
+        updateRange (mag, { v[2] * v[11], v[5] * v[11], v[8] * v[11] });
+        drawGrid (g);
+        drawSpectrum (g, on);
+        const float mix = v[11];
+        drawCurveAndNodes (g, mag, on, {
+            { 0, 0, fxp (0), {}, {}, 0.0f, "L" },
+            { 0, 0, fxp (1), fxp (2), fxp (3), mix, "1" },
+            { 0, 0, fxp (4), fxp (5), fxp (6), mix, "2" },
+            { 0, 0, fxp (7), fxp (8), fxp (9), mix, "3" },
+            { 0, 0, fxp (10), {}, {}, 0.0f, "H" } });
+        if (on) drawExtremes (g, mag, lc ? (double) v[0] * 1.6 : 30.0);
+        drawFreqLabels (g, true);
+    }
+
+    // --- core reverb: the reverb's EQ with draggable points (low cut, mid, high cut) ---
     void drawReverbEq (Graphics& g)
     {
         const double sr = 48000.0;
         const bool on = get ("rv_on") > 0.5f;
+        const auto s = eqSettings();
         dsp::Biquad lc, hc, mid;
-        lc.highpass (sr, get ("rv_lowcut"), 0.7071);
-        hc.lowpass (sr, get ("rv_highcut"), 0.7071);
-        mid.peak (sr, get ("rv_mid_freq"), 0.8, get ("rv_mid"));
+        dsp::Chain::reverbEqFilters (sr, s, lc, hc, mid);
         auto mag = [&] (double f) { return magOf ({ &lc, &hc, &mid }, f, sr); };
+        updateRange (mag, { s.rvMid });
         drawGrid (g);
         drawCurveAndNodes (g, mag, on, {
-            { (double) get ("rv_lowcut"), "rv_lowcut", nullptr, 0.0f, "L" },
-            { (double) get ("rv_mid_freq"), "rv_mid_freq", "rv_mid", 1.0f, "M" },
-            { (double) get ("rv_highcut"), "rv_highcut", nullptr, 0.0f, "H" } });
+            { 0, 0, core ("rv_lowcut"), {}, core ("rv_lowcut_q"), 0.0f, "L" },
+            { 0, 0, core ("rv_mid_freq"), core ("rv_mid"), core ("rv_mid_q"), 1.0f, "M" },
+            { 0, 0, core ("rv_highcut"), {}, core ("rv_highcut_q"), 0.0f, "H" } });
         g.setFont (sans (11.5f)); g.setColour (col::muted);
         g.drawText (tr ("reverbEq", lang), graphArea().reduced (10, 6).withHeight (16), Justification::topLeft);
-        drawFreqLabels (g);
+        drawFreqLabels (g, true);
+    }
+
+    void drawFxReverb (Graphics& g)
+    {
+        const double sr = 48000.0;
+        const bool on = p.apvts.getRawParameterValue (slotOnId (slot))->load() > 0.5f;
+        dsp::Biquad lc, hc;
+        lc.highpass (sr, p.getSlotValue (slot, 4), 0.7071);
+        hc.lowpass (sr, p.getSlotValue (slot, 5), 0.7071);
+        auto mag = [&] (double f) { return magOf ({ &lc, &hc }, f, sr); };
+        updateRange (mag, {});
+        drawGrid (g);
+        drawCurveAndNodes (g, mag, on, {
+            { 0, 0, fxp (4), {}, {}, 0.0f, "L" },
+            { 0, 0, fxp (5), {}, {}, 0.0f, "H" } });
+        g.setFont (sans (11.5f)); g.setColour (col::muted);
+        g.drawText (tr ("reverbEq", lang), graphArea().reduced (10, 6).withHeight (16), Justification::topLeft);
+        drawFreqLabels (g, false);
     }
 
     void computeSpectrum (const dsp::AudioTap& tap, std::vector<float>& out)
@@ -836,7 +1371,6 @@ private:
             x -= 16;
         }
     }
-
     // --- Input: level in, gain applied, gate state ---
     void drawInput (Graphics& g)
     {
@@ -866,7 +1400,7 @@ private:
         }
     }
 
-    // --- Other modules: one big main knob (+ gain reduction for dynamics) ---
+    // --- Other modules / extra effects: one big main knob (+ gain reduction for dynamics) ---
     void drawPlain (Graphics& g)
     {
         if (! bigKnob) return;
@@ -875,17 +1409,19 @@ private:
         g.setFont (sans (22.0f, true)); g.setColour (col::text);
         g.drawText (paramLabel (*bigDef, lang), Rectangle<float> (x, kb.getY() + 22, 300, 28), Justification::centredLeft);
         g.setFont (mono (16.0f)); g.setColour (col::accentLt);
-        g.drawText (paramText (p, bigDef->id), Rectangle<float> (x, kb.getY() + 52, 300, 22), Justification::centredLeft);
+        g.drawText (paramText (p, bigId), Rectangle<float> (x, kb.getY() + 52, 300, 22), Justification::centredLeft);
         g.setFont (sans (13.0f)); g.setColour (col::muted);
         g.drawText (tr ("mainControl", lang), Rectangle<float> (x, kb.getY() + 80, 360, 20), Justification::centredLeft);
 
-        if (module == Comp || module == DeEss)
+        const bool showGr = module == Comp || module == DeEss || fxType == FxComp || fxType == FxDeEss || fxType == FxGate;
+        if (showGr)
         {
-            const float gr = module == Comp ? p.chain.compGr.load() : p.chain.deessGr.load();
+            const float gr = slot >= 0 ? p.chain.fx[slot].gr.load() : module == Comp ? p.chain.compGr.load() : p.chain.deessGr.load();
             grSmooth = std::max (gr, grSmooth * 0.92f);
+            const float full = fxType == FxGate ? 40.0f : 12.0f;
             auto bar = Rectangle<float> (x, kb.getY() + 108, 220, 6);
             g.setColour (col::borderDim); g.fillRoundedRectangle (bar, 3);
-            g.setColour (col::amber); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * jlimit (0.0f, 1.0f, grSmooth / 12.0f)), 3);
+            g.setColour (col::amber); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * jlimit (0.0f, 1.0f, grSmooth / full)), 3);
             g.setFont (mono (11.0f)); g.setColour (col::muted);
             g.drawText ("GR " + (grSmooth > 0.05f ? String (-grSmooth, 1) : String ("0.0")) + " dB", Rectangle<float> (bar.getRight() + 10, bar.getY() - 6, 100, 18), Justification::centredLeft);
         }
@@ -990,7 +1526,12 @@ private:
     }
 
     VocalizerProcessor& p;
-    int module = -1, slowTick = 0, dragNode = -1;
+    int item = EQ, module = -1, slot = -1, fxType = FxNone, slowTick = 0;
+    int dragNode = -1, hoverNode = -1;
+    NodeData dragNodeData;
+    bool altMode = false;
+    Point<float> anchorPos;
+    float anchorX = 0, anchorY = 0, anchorQ = 1, graphRange = 18.0f, dragRange = 18.0f, colW = 120.0f;
     bool adv = false;
     Lang lang = Lang::EN;
     static constexpr int pad = 18;
@@ -1001,12 +1542,14 @@ private:
     String sourcesSig;
     std::unique_ptr<ParamSegment> segment;
     std::vector<const ParamDef*> shown;
+    std::vector<String> shownIds;
     std::vector<std::unique_ptr<Slider>> sliders;
     std::vector<std::unique_ptr<SliderAtt>> atts;
     std::unique_ptr<Slider> bigKnob;
     std::unique_ptr<SliderAtt> bigAtt;
     const ParamDef* bigDef = nullptr;
-    std::vector<Node> nodes;
+    String bigId;
+    std::vector<NodeData> nodes;
     float inSmooth = 0, gateSmooth = 1, grSmooth = 0, redSmooth[link::numBands] {};
 
     // spectrum analyser
@@ -1099,18 +1642,22 @@ public:
         const float w = (float) getWidth();
         if (help)
         {
-            const auto& t = moduleText (module, lang);
+            const bool extra = module >= slotItemBase;
+            const int helpModule = extra ? fxSpec (p.getSlotType (module - slotItemBase)).helpModule : module;
+            const auto& t = moduleText (jlimit (0, NumModules - 1, helpModule), lang);
             g.setFont (sans (13.0f, true)); g.setColour (col::accentLt);
-            g.drawText (tr ("help", lang) + u8 (" \xc2\xb7 ") + u8 (t.name), 18, 18, (int) w - 70, 24, Justification::centredLeft);
+            g.drawText (tr ("help", lang) + u8 (" \xc2\xb7 ") + itemName (p, module, lang), 18, 18, (int) w - 70, 24, Justification::centredLeft);
             float y = 58;
             g.setFont (sans (12.5f, true)); g.setColour (col::text);
             g.drawText (tr ("whatItDoes", lang), 18, (int) y, (int) w - 36, 18, Justification::centredLeft);
             y += 22;
-            y += drawParagraph (g, u8 (t.what), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText) + 18;
+            const bool gate = extra && p.getSlotType (module - slotItemBase) == FxGate;
+            y += drawParagraph (g, gate ? tr ("gateWhat", lang) : u8 (t.what), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText) + 18;
             g.setFont (sans (12.5f, true)); g.setColour (col::text);
             g.drawText (tr ("whenToTouch", lang), 18, (int) y, (int) w - 36, 18, Justification::centredLeft);
             y += 22;
-            drawParagraph (g, u8 (t.tip), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText);
+            y += drawParagraph (g, gate ? tr ("gateTip", lang) : u8 (t.tip), { 18, y, w - 36, 200 }, sans (13.0f), col::helpText) + 14;
+            if (extra) drawParagraph (g, tr ("extraHelp", lang), { 18, y, w - 36, 200 }, sans (12.0f), col::accentLt);
             drawParagraph (g, tr ("clickModule", lang), { 18, (float) getHeight() - 40, w - 36, 30 }, sans (12.0f), col::muted);
             return;
         }
@@ -1435,10 +1982,10 @@ private:
 // ------------------------------------------------------------------------------------------------
 // Content: the whole 1200 x 760 window (scaled by the editor)
 // ------------------------------------------------------------------------------------------------
-class Content : public Component, private Timer, private ValueTree::Listener
+class Content : public Component, private Timer, private ValueTree::Listener, private AsyncUpdater
 {
 public:
-    explicit Content (VocalizerProcessor& proc) : p (proc), detail (proc), side (proc), page (proc), linkView (proc)
+    explicit Content (VocalizerProcessor& proc) : p (proc), strip (proc, stripView), detail (proc), side (proc), page (proc), linkView (proc)
     {
         auto setupSeg = [this] (TextButton& b, int group)
         {
@@ -1478,11 +2025,12 @@ public:
         addChildComponent (updateBtn);
         checkForUpdateOnce();
 
-        for (int m = 0; m < NumModules; ++m)
-        {
-            tiles[(size_t) m] = std::make_unique<ModuleTile> (p, m, [this] (int sel) { setUi ("selected", sel); });
-            addAndMakeVisible (*tiles[(size_t) m]);
-        }
+        detail.setComponentID ("detail");
+        stripView.setViewedComponent (&strip, false);
+        stripView.setScrollBarsShown (false, true, false, true);
+        stripView.setScrollBarThickness (8);
+        addAndMakeVisible (stripView);
+        strip.onSelect = [this] (int sel) { setUi ("selected", sel); };
         addAndMakeVisible (detail);
         addAndMakeVisible (side);
         side.onReanalyze = [this] { forcePage = true; p.startCapture(); refresh(); };
@@ -1517,7 +2065,7 @@ public:
         startTimerHz (30);
     }
 
-    ~Content() override { p.uiState.removeListener (this); }
+    ~Content() override { p.uiState.removeListener (this); cancelPendingUpdate(); }
 
     void paint (Graphics& g) override
     {
@@ -1577,14 +2125,14 @@ public:
         bypassBtn.setBounds (1140, 11, 40, 34);
         updateBtn.setBounds (226, 15, 66, 26);
 
-        // one grid: 20 px margins, 10 px between tiles, 16 px between panels
-        constexpr int margin = 20, gap = 10, tileY = 76, tileH = 168, sideW = 290;
-        const int tileW = (getWidth() - 2 * margin - (NumModules - 1) * gap) / NumModules;
-        const int rowW = tileW * NumModules + gap * (NumModules - 1);
-        const int x0 = (getWidth() - rowW) / 2;
-        for (int m = 0; m < NumModules; ++m)
-            tiles[(size_t) m]->setBounds (x0 + m * (tileW + gap), tileY, tileW, tileH);
-        const int panelY = tileY + tileH + 14, panelH = getHeight() - panelY - margin;
+        // one grid: 20 px margins, tiles in a scrollable row, 16 px between panels
+        constexpr int margin = 20, tileY = 72, sideW = 290;
+        const int rowW = getWidth() - 2 * margin;
+        const int x0 = margin;
+        stripView.setBounds (x0, tileY, rowW, TileStrip::tileH + 12);
+        strip.rebuild();
+        strip.scrollToItem ((int) p.uiState.getProperty ("selected", (int) EQ));
+        const int panelY = stripView.getBottom() + 4, panelH = getHeight() - panelY - margin;
         detail.setBounds (x0, panelY, rowW - sideW - 16, panelH);
         side.setBounds (x0 + rowW - sideW, panelY, sideW, panelH);
         page.setBounds (0, 56, getWidth(), getHeight() - 56);
@@ -1601,15 +2149,21 @@ private:
     void valueTreePropertyChanged (ValueTree&, const Identifier& prop) override
     {
         if (prop.toString() == "analysisDone") forcePage = false;
+        if (prop.toString() == "orderChanged") { triggerAsyncUpdate(); return; }   // never rebuild tiles inside their own callbacks
         refresh();
     }
+
+    void handleAsyncUpdate() override { refresh(); }
 
     void refresh()
     {
         const Lang lang = p.getLang();
         const bool adv = p.uiState.getProperty ("advanced", false);
         const bool help = p.uiState.getProperty ("help", false);
-        const int sel = jlimit (0, NumModules - 1, (int) p.uiState.getProperty ("selected", (int) EQ));
+        int sel = (int) p.uiState.getProperty ("selected", (int) EQ);
+        const bool validExtra = sel >= slotItemBase && sel < slotItemBase + numSlots && p.getSlotType (sel - slotItemBase) != FxNone;
+        if (! validExtra && (sel < 0 || sel >= NumModules)) sel = EQ;
+        if (const auto sig = strip.signature(); sig != stripSig) { stripSig = sig; strip.rebuild(); shownModule = -1; }
 
         simpleBtn.setButtonText (tr ("simple", lang));
         advBtn.setButtonText (tr ("advanced", lang));
@@ -1625,12 +2179,10 @@ private:
         helpBtn.setToggleState (help, dontSendNotification);
         bypassBtn.setTooltip (tr ("bypass", lang));
 
-        for (int m = 0; m < NumModules; ++m)
-        {
-            tiles[(size_t) m]->setSelected (m == sel);
-            tiles[(size_t) m]->setHelp (help);
-            tiles[(size_t) m]->setLang (lang);
-        }
+        strip.setLang (lang);
+        strip.setHelp (help);
+        strip.setSelected (sel);
+        if (sel != shownModule) strip.scrollToItem (sel);
         if (sel != shownModule || adv != shownAdv || lang != shownLang)
         {
             detail.rebuild (sel, adv, lang);
@@ -1649,7 +2201,7 @@ private:
         linkView.setLang (lang);
         for (auto* c : std::initializer_list<Component*> { &simpleBtn, &advBtn, &helpBtn, &detail, &side })
             c->setVisible (! linkMode);
-        for (auto& t : tiles) t->setVisible (! linkMode);
+        stripView.setVisible (! linkMode);
         repaint();
     }
 
@@ -1680,7 +2232,7 @@ private:
             detail.repaint();
             if (++slow % 6 == 0)
             {
-                for (auto& t : tiles) t->repaint();
+                strip.repaintTiles();
                 side.syncCharacter();
                 side.repaint();
             }
@@ -1737,7 +2289,9 @@ private:
     TextButton simpleBtn, advBtn, enBtn, czBtn, dbBtn, lufsBtn, helpBtn;
     PowerButton bypassBtn;
     std::unique_ptr<ButtonAtt> bypassAtt;
-    std::array<std::unique_ptr<ModuleTile>, NumModules> tiles;
+    Viewport stripView;
+    TileStrip strip;
+    String stripSig;
     DetailPanel detail;
     SidePanel side;
     AnalysisPage page;

@@ -1,9 +1,10 @@
-# VOCALIZER 1.2 – Uživatelská příručka
+# VOCALIZER 1.3 – Uživatelská příručka
 
 VOCALIZER je VST3 plugin pro zpracování vokálů. Poslechne si 30 sekund samotného zpěvu,
 změří hlas a podle zvoleného stylu (Pop, R&B, Hip-hop, Rock, Acoustic) sám nastaví celý řetězec:
 gain staging, gate, EQ, de-esser, kompresor, saturaci, stereo, delay a reverb. Funkce **Mix fit**
-navíc udělá vokálu místo v beatu. Všechno pak můžete doladit – jednoduše, nebo do detailu.
+navíc udělá vokálu místo v beatu. Všechno pak můžete doladit – jednoduše, nebo do detailu – a do
+řetězce **přidat další efekty** (další EQ, Gate, Compressor, …) na libovolné místo.
 
 ![VOCALIZER – hlavní okno](images/main-cs.png)
 
@@ -134,19 +135,30 @@ plugin přepočítá nastavení z uloženého měření.
 | **Nápověda** | Pod každým modulem krátký popis, vpravo podrobná nápověda k vybranému modulu. |
 | **⏻** | Bypass celého pluginu. |
 
-### Dlaždice modulů
+### Dlaždice modulů = řetězec
 
-Devět dlaždic: Input, EQ, De-esser, Compressor, Saturation, Delay, Reverb, Stereo, Mix fit.
-Každá má **hlavní knob** (Input má dva: Gain a Gate) a **vypínač**. Kliknutím na dlaždici
-modul vyberete a dole se ukáže jeho detail.
+Dlaždice jdou zleva doprava **v pořadí, ve kterém se zvuk zpracovává**. Výchozí řada: Input, EQ,
+De-esser, Compressor, Saturation, Stereo, Delay, Reverb, za ní tlačítko **+ Přidat efekt** a na konci
+Mix fit. Každá dlaždice má **hlavní knob** (Input má dva: Gain a Gate) a **vypínač**. Kliknutím na
+dlaždici modul vyberete a dole se ukáže jeho detail.
 
-- **Žlutá tečka** u názvu = modul jste ručně upravili.
-- **Vrátit na auto** (v detailu modulu) vrátí automatické hodnoty.
+- **Přesouvání:** chyťte dlaždici (kdekoli mimo knob a vypínač) a táhněte ji doleva nebo doprava.
+  Fialová čárka ukazuje, kam se vloží. Tím změníte pořadí zpracování – třeba kompresor před EQ.
+- **Pravé tlačítko** na dlaždici: **Duplikovat**, **Posunout doleva / doprava**, u přidaných efektů
+  **Odebrat**.
+- **+ Přidat efekt** přidá na konec řetězce další efekt: EQ, Gate, Compressor, De-esser, Saturation,
+  Delay nebo Reverb (kap. 6, Přidané efekty). Každý typ může být v řetězci víckrát, každý na jiném
+  místě a s jiným nastavením.
+- Když se dlaždice nevejdou, pod nimi se objeví **posuvník**; řada jde posouvat i kolečkem myši.
+- **Žlutá tečka** u názvu = modul jste ručně upravili. **Fialový proužek** vlevo nahoře = přidaný efekt.
+- **Vrátit na auto** (v detailu modulu) vrátí automatické hodnoty; u přidaného efektu **Výchozí**.
 
 ### Ovládání
 
 - knoby: tažení nahoru/dolů, posuvníky: tažení do stran,
 - **body v grafech EQ a EQ reverbu**: tažení myší (do stran frekvence, nahoru/dolů úroveň),
+- **Q (šířka pásma) bodu**: tažení s podrženým **Alt** (na Macu **Option**) – nahoru užší, dolů širší;
+  nebo **kolečko myši** nad bodem,
 - **dvojklik** na knob, posuvník nebo bod = výchozí hodnota,
 - všechny parametry jdou automatizovat v DAW.
 
@@ -156,14 +168,16 @@ Okno se zvětšuje tažením za pravý dolní roh (60–150 %), poměr stran zů
 
 ## 6. Moduly a parametry
 
-Pořadí zpracování signálu:
+Výchozí pořadí zpracování signálu (dá se změnit přetažením dlaždic):
 
 ```
-Input → EQ → De-esser → Compressor → Saturation → Stereo ─┬─ (suchý signál) ─┬→ Output
-                                                          ├→ Delay ──────────┤
-                                                          └→ Reverb → EQ ────┘
-                                        Mix fit: měří suchý vokál a posílá ho na stopu s beatem
+Input → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb → Output
+                                                         ↑
+                Mix fit měří vokál tady – před prvním Delayem nebo Reverbem – a posílá ho na stopu s beatem
 ```
+
+Delay a Reverb přidávají ozvěny/dozvuk k signálu, který jimi prochází (suchý signál zůstává celý,
+Mix určuje hlasitost efektu). Když dáte Reverb za Delay, ozvěny dostanou i dozvuk.
 
 V tabulkách: **S** = vidět v režimu Jednoduchý, **A** = jen v Pokročilém, **D** = na dlaždici.
 
@@ -183,11 +197,17 @@ Gate ztiší šum jen **v pauzách**, šum pod zpěvem neodstraní.
 |---|---|---|---|---|
 | Mix | 0–100 % | 100 % | D | Jak silně se celý EQ uplatní (0 % = rovný). Low cut se nemění. |
 | Low cut | 20–300 Hz | 80 Hz | S | Ořez basů, 24 dB/okt. Bod 1. |
-| Presence | −6 až +9 dB | 0 dB | S | Srozumitelnost (zvon, Q 0,9). Bod 3. |
-| Air | −3 až +9 dB | 0 dB | S | Vzdušnost, high shelf od 10 kHz. Bod 4. |
-| Mud | −12 až +6 dB | 0 dB | A | Zahuhlání (zvon, Q 1,0). Bod 2. |
-| Mud freq | 150–800 Hz | 320 Hz | A | Frekvence pásma Mud. |
-| Presence freq | 1,5–6 kHz | 3,2 kHz | A | Frekvence pásma Presence. |
+| Presence | −36 až +36 dB | 0 dB | S | Srozumitelnost (zvon). Bod 3. |
+| Air | −36 až +36 dB | 0 dB | S | Vzdušnost (high shelf). Bod 4. |
+| Mud | −36 až +36 dB | 0 dB | A | Zahuhlání (zvon). Bod 2. |
+| Mud freq | 60–1500 Hz | 320 Hz | A | Frekvence pásma Mud. |
+| Presence freq | 0,8–9 kHz | 3,2 kHz | A | Frekvence pásma Presence. |
+| Air freq | 3–18 kHz | 10 kHz | A | Odkud začíná Air shelf. |
+| Low cut Q | 0,4–2,5 | 0,71 | A | Rezonance ořezu (0,71 = bez hrbolu). |
+| Mud Q / Presence Q | 0,2–12 | 1,0 / 0,9 | A | Šířka pásma (malé Q = široké, velké Q = úzké). |
+| Air Q | 0,3–2,5 | 0,71 | A | Strmost shelfu. |
+
+Gain pásem nemá praktický strop: ±36 dB.
 
 #### Graf EQ a živé spektrum
 
@@ -200,8 +220,11 @@ Gate ztiší šum jen **v pauzách**, šum pod zpěvem neodstraní.
 | **Modrá plocha – Přidáno** | Kde EQ zvuk **skutečně zesílil**. |
 | **Štítky** (např. „−2.9 dB @ 222 Hz“) | Největší útlum a největší zesílení. |
 
-Tažení bodů: **do stran** = frekvence (bod 4 Air má frekvenci pevnou), **nahoru/dolů** = úroveň
-(bod 1 Low cut má jen frekvenci). Dvojklik na bod vrátí výchozí hodnoty.
+Tažení bodů: **do stran** = frekvence, **nahoru/dolů** = úroveň (bod 1 Low cut má jen frekvenci).
+**Alt / Option + tažení** (nebo kolečko myši nad bodem) mění **Q** – šířku pásma, u Low cutu rezonanci.
+Při tažení nebo najetí myší se u bodu ukáže jeho frekvence, gain a Q. Dvojklik na bod vrátí výchozí
+hodnoty. Bod jde táhnout i za okraj grafu – **stupnice grafu se sama roztáhne** (±18 dB až ±42 dB),
+takže velké boosty i cuty jsou vidět celé.
 Spektrum se kreslí živě (~30× za s), má vlastní stupnici (−100 až −10 dB) a náklon +3 dB/okt.
 
 ### De-esser
@@ -254,11 +277,14 @@ Ping-pong delay v tempu projektu, při zpěvu ustoupí.
 | Damping | 0–100 % | 50 % | A | Tlumení výšek v dozvuku. |
 | Low cut | 20–1000 Hz | 250 Hz | A, graf L | Pod touto frekvencí reverb nezní (proti zahuhlání). |
 | High cut | 1–20 kHz | 8 kHz | A, graf H | Nad touto frekvencí reverb nezní (proti syčení). |
-| Mid | −12 až +12 dB | 0 dB | A, graf M | Zesílení/útlum pásma uprostřed. |
+| Mid | −36 až +36 dB | 0 dB | A, graf M | Zesílení/útlum pásma uprostřed. |
 | Mid freq | 200 Hz – 5 kHz | 1 kHz | A, graf M | Frekvence středního pásma. |
+| Low cut Q / High cut Q | 0,4–2,5 | 0,71 | A | Rezonance ořezů. |
+| Mid Q | 0,2–12 | 0,8 | A | Šířka středního pásma. |
 
 **EQ reverbu** určuje, v jakých frekvencích prostor zní – působí jen na dozvuk, ne na vokál.
-V grafu jde tahat body **L** (Low cut), **M** (Mid – do stran i nahoru/dolů) a **H** (High cut).
+V grafu jde tahat body **L** (Low cut), **M** (Mid – do stran i nahoru/dolů) a **H** (High cut);
+Alt/Option + tažení mění Q.
 
 ### Stereo
 
@@ -276,10 +302,33 @@ Viz kapitola 7.
 |---|---|---|---|---|
 | Mode | Sidechain / Frequency | Frequency | přepínač | **Frequency** – uhnou jen kolidující frekvence. **Sidechain** – uhne celý beat. |
 | Depth | 0–12 dB | 4 dB | S, D | Maximální ztlumení beatu. |
-| Speed | 0–100 % | 50 % | S | Pomalé (30 / 400 ms) až rychlé (3 / 80 ms) uhýbání. |
+| Speed | 0–100 % | 50 % | S | Jak rychle beat uhne a vrátí se: pomalé (náběh 180 ms, návrat 900 ms) až rychlé (50 / 300 ms). |
 | Focus low | 100–2000 Hz | 300 Hz | A | Spodní hranice pásma, ve kterém se uhýbá. |
 | Focus high | 1–12 kHz | 5 kHz | A | Horní hranice pásma. |
 | Sensitivity | 0–100 % | 50 % | A | Jak tichý zpěv už spustí uhýbání. |
+
+### Přidané efekty
+
+![Přidaný EQ 2 v řetězci](images/chain-cs.png)
+
+Tlačítkem **+ Přidat efekt** (nebo **Duplikovat** v nabídce pravého tlačítka) přidáte do řetězce další
+efekt. Najednou může být přidáno až **8 efektů**, libovolné typy i opakovaně (třeba dva EQ a tři
+kompresory). Každý má **vlastní nastavení**, analýza ani Style/Character ho nemění. Název se čísluje
+podle pořadí: první přidaný EQ za vestavěným je **EQ 2**. **Duplikovat** na vestavěném modulu vytvoří
+přidaný efekt stejného typu se stejným zvukem (Stereo a Mix fit duplikovat nejde).
+
+| Typ | Parametry | Na dlaždici |
+|---|---|---|
+| **EQ** | Low cut, 2 zvonová pásma (frekvence, gain ±36 dB, Q), high shelf (frekvence, gain, Q), High cut, Mix. Graf se spektrem a body **L, 1, 2, 3, H**. | Mix |
+| **Gate** | Threshold (−90 = Off), Range (o kolik ztiší, 0–80 dB), Attack, Release, Gain na vstupu. | Threshold |
+| **Compressor** | Threshold, Ratio 1–20 : 1, Attack 0,1–100 ms, Release, Knee, Makeup, Mix (paralelní komprese). Ukazuje GR. | Threshold |
+| **De-esser** | Amount, Frequency, Range (max. ztlumení). | Amount |
+| **Saturation** | Drive, Type Tube / Overdrive, Mix, Tone, Output. | Drive |
+| **Delay** | Mix, Time (v tempu), Feedback, Tone, Ducking, Ping-pong. | Mix |
+| **Reverb** | Mix, Size, Damping, Pre-delay, Low cut, High cut, Width. | Mix |
+
+Přidané efekty se ukládají s projektem (typ, pořadí i hodnoty) a jdou automatizovat: v DAW se
+jmenují **FX 1 P1 … FX 8 P12** a hodnoty ukazují ve skutečných jednotkách (Hz, dB, ms).
 
 ### Output
 
@@ -302,6 +351,11 @@ Plugin na vokálu nemůže sám měnit jinou stopu, proto se Mix fit zapojuje ta
 3. Ve VOCALIZERU na vokálu otevřete modul **Mix fit** a v poli **Source** vyberte tuto stopu.
 4. Pusťte přehrávání. Graf ukazuje pro 8 pásem fialově aktivitu vokálu a oranžově, o kolik dB
    se beat v tom pásmu právě ztlumil. Okno Linku ukazuje totéž na straně beatu.
+
+**Plynulost:** beat uhýbá pomalu a měkce, bez skoků. Plugin sleduje hlasitost vokálu v delším okně,
+krátké mezery mezi slabikami „podrží“, každé pásmo zjemní se sousedními (žádný ostrý zářez v jednom
+bodě) a změna hlasitosti beatu prochází dvěma vyhlazovacími stupni s omezením rychlosti
+(max. ~25–60 dB/s nahoru, ~10–25 dB/s zpět podle Speed). Beat nikdy neuhne víc než **Depth**.
 
 Všechna nastavení Mix fit (Mode, Depth, Speed, Focus, Sensitivity) jsou v pluginu **na vokálu**
 a jdou automatizovat. Link zpět na normální VOCALIZER přepnete tlačítkem **Přepnout zpět na vokál**.
@@ -369,6 +423,8 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 | DAW plugin nevidí | Zkontrolujte složku VST3 a spusťte nové prohledání pluginů. |
 | Analýza stojí na „Čekám na zvuk“ | Spusťte přehrávání; stopa musí mít signál nad −80 dBFS. |
 | Link není v seznamu Source | Obě instance musí běžet ve stejném procesu DAW (kap. 7). Link musí být zapnutý (okno „VOCALIZER Link“). |
+| Mix fit „pumpuje“ | Snižte **Speed** (pomalejší, měkčí uhýbání) nebo **Depth**. |
+| Nevejdou se dlaždice | Pod dlaždicemi je posuvník; řadu jde posouvat i kolečkem myši. |
 | Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Depth > 0, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
 | Usekává začátky/konce slov | Snižte **Gate** nebo prodlužte **Gate release**. |
 | Vokál je přimáčknutý | Snižte **Amount** kompresoru nebo **Auto amount**. |
@@ -378,9 +434,12 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 - VST3, 64bit; Mac univerzální (arm64 + x86_64), Windows x64.
 - Vstup mono nebo stereo, výstup stereo.
 - Latence: několik vzorků (převzorkování saturace), v režimu Link 0. DAW ji kompenzuje.
-- Mix fit: 8 pásem (180 Hz – 7,5 kHz), dynamický EQ na beatu; data z vokálu se předávají
-  každý blok (zpoždění max. jeden blok zvukové karty).
-- Stav (parametry, analýza, styl, jazyk, jednotky, režim Link a výběr Source) se ukládá s projektem.
+- Mix fit: 8 pásem (180 Hz – 7,5 kHz), dynamický EQ na beatu (překrývající se pásma, Q 1),
+  vyhlazení: držení 120–250 ms, dvoustupňový attack/release, omezení rychlosti změny; data z vokálu
+  se předávají každý blok (zpoždění max. jeden blok zvukové karty).
+- Přidané efekty: až 8 slotů; saturace v nich používá anti-aliasing (ADAA) bez převzorkování,
+  takže latence pluginu se jejich přidáním nemění.
+- Stav (parametry, analýza, styl, jazyk, jednotky, pořadí řetězce, přidané efekty, režim Link a výběr Source) se ukládá s projektem.
 - Postaveno na frameworku JUCE 8.
 
 ### Plánováno

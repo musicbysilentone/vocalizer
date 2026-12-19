@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.0 – 2026-12-19
+
+### Novinky / New
+- **Přidávání efektů / Add effects:** tlačítko **+ Přidat efekt** – další EQ, Gate, Compressor, De-esser,
+  Saturation, Delay nebo Reverb, až 8 najednou, stejné typy i vícekrát, každý s vlastním nastavením.
+  Pravé tlačítko na dlaždici: Duplikovat (i vestavěné moduly), Posunout, Odebrat.
+  **+ Add effect** button – up to 8 extra effects of any type, duplicates allowed, each with its own
+  settings. Right-click a tile to duplicate (built-in modules too), move or remove.
+- **Pohyblivé dlaždice / Movable tiles:** pořadí řetězce měníte přetažením dlaždic.
+  Drag the tiles to change the processing order.
+- **Q v EQ / EQ Q:** **Alt/Option + tažení** bodu (nebo kolečko myši) mění šířku pásma; nové parametry
+  Q pro všechny body EQ i EQ reverbu, frekvence Air shelfu je volná.
+  Alt/Option + drag (or the mouse wheel) changes a point's Q; new Q parameters for every EQ and reverb
+  EQ point; the Air shelf frequency can move.
+
+### Změny / Changes
+- **EQ bez limitu / No EQ limit:** gain pásem −36 až +36 dB (dřív −6…+9 apod.), graf si stupnici
+  roztáhne sám (±18 až ±42 dB), tažení funguje i za okraj grafu. Band gains ±36 dB, auto-scaling graph.
+- **Plynulý Mix fit / Smooth Mix fit:** ducking beatu už neskáče – delší sledování vokálu, držení přes
+  mezery mezi slabikami, pásma zjemněná se sousedy, dvoustupňové vyhlazení a omezení rychlosti změny.
+  Ducking no longer jumps: longer vocal tracking, hold through syllable gaps, neighbouring bands
+  blended, two-stage smoothing and a rate limit. Never more than Depth.
+- Delay a Reverb jsou teď v řetězci za sebou (Reverb dostává i ozvěny). / Delay and Reverb now run in series.
+- Při tažení bodu EQ se ukazuje frekvence, gain a Q. / Dragging an EQ point shows frequency, gain and Q.
+
 ## 1.2.0 – 2026-12-19
 
 ### Novinky / New
