@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.0 – 2026-12-19
+
+### Novinky / New
+- **Presety s cílem / Goal presets:** Warm, Airy, Dreamy, Upfront, Intimate, Big pop, Dark & moody,
+  Radio / Lo-fi. Pod výběrem je popsaný cíl; preset se přizpůsobí analýze hlasu.
+  Each preset states its goal and adapts to the voice via the analysis.
+- **Mix fit jako multibandový kompresor / Mix fit as a multiband compressor:** Threshold, Ratio,
+  Attack, Release a Range místo Depth/Speed/Focus/Sensitivity; 10 pásem (nově i 50 a 100 Hz),
+  každé jde vypnout kliknutím; GR u každého pásma a GR max.
+  Threshold, Ratio, Attack, Release and Range; 10 switchable bands (now incl. 50/100 Hz); GR per band.
+- **Auto-ladění Mix fit / Mix fit auto-tune:** po výběru beatu si plugin sám ~8 s poslechne vokál
+  i beat a nastaví pásma, Range, Ratio a Release (podle tempa); tlačítko pro opakování.
+  After a beat is linked, the plugin listens for ~8 s and sets bands, Range, Ratio and Release.
+
+### Změny / Changes
+- Ducking už nesčítá překrývající se pásma: 3 dB Range znamená max. 3 dB i přes několik sousedních
+  pásem (dřív se mohlo nasčítat ~6 dB). / Overlapping bands no longer add up beyond Range.
+- Bas a sub se ve výchozím stavu neduckují. / Bass and sub are not ducked by default.
+- Výchozí Range 3 dB (styly 2,5–3,5 dB). / Default Range 3 dB.
+- Starší projekty: nastavení Speed/Focus/Sensitivity se nahradí novými výchozími hodnotami.
+  / Old projects: Speed/Focus/Sensitivity are replaced by the new defaults.
+
 ## 1.3.0 – 2026-12-19
 
 ### Novinky / New

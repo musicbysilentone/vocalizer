@@ -87,6 +87,13 @@ public:
     juce::String getLinkTargetName() const { return targetLinkName; }
     void refreshLinkTarget();                            // re-resolve the target slot (call periodically)
     int getLinkTargetSlot() const { return targetSlot.load(); }
+
+    // ---------- Mix fit auto-tune: listens to vocal + beat, then sets the ducking ----------
+    enum class FitTune { Idle, Listening, Done };
+    void startFitTune();
+    FitTune getFitTuneState() const { return fitTuneState; }
+    float getFitTuneProgress() const { return (float) tuneFrames.size() / (float) tuneFramesNeeded; }
+    bool isFitTuned() const { return ! tunedFit.empty(); }
     int getOwnSlot() const { return ownSlot; }
     juce::String getTrackName() const { return trackName; }
 
@@ -119,7 +126,23 @@ private:
     std::vector<float> captureBuf;
     std::atomic<int> capturePos { 0 }, captureState { 0 };
     double captureRate = 44100;
-    std::atomic<bool> analysisRequested { false }, resultReady { false }, autoParamChanged { false };
+    std::atomic<bool> analysisRequested { false }, resultReady { false }, autoParamChanged { false }, presetChanged { false };
+    std::atomic<float>* fitBandRaw[nv::link::numBands] {};
+    std::atomic<double> lastBpm { 120.0 };
+    struct TuneTimer : juce::Timer
+    {
+        explicit TuneTimer (VocalizerProcessor& o) : owner (o) {}
+        void timerCallback() override { owner.fitTuneTick(); }
+        VocalizerProcessor& owner;
+    } fitTuner { *this };
+    void fitTuneTick();
+    void finishFitTune();
+    FitTune fitTuneState = FitTune::Idle;
+    bool fitTuneAutoStarted = false;
+    struct TuneFrame { float vocal[nv::link::numBands]; float beat[nv::link::numBands]; };
+    std::vector<TuneFrame> tuneFrames;
+    static constexpr int tuneFramesNeeded = 80;   // 8 s of vocal + beat playing together (10 Hz)
+    std::map<juce::String, float> tunedFit;
     bool ignoreAutoChanges = false;
 
     class AnalysisThread : public juce::Thread

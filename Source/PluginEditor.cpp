@@ -673,6 +673,10 @@ public:
         addAndMakeVisible (resetBtn);
         sourceBox.addListener (this);
         addChildComponent (sourceBox);
+        fitAutoBtn.getProperties().set ("style", "solid");
+        fitAutoBtn.getProperties().set ("fontSize", 12.0);
+        fitAutoBtn.onClick = [this] { p.startFitTune(); repaint(); };
+        addChildComponent (fitAutoBtn);
     }
 
     void rebuild (int newItem, bool advanced, Lang l)
@@ -680,6 +684,7 @@ public:
         item = newItem; adv = advanced; lang = l;
         slot = item >= slotItemBase ? item - slotItemBase : -1;
         module = slot >= 0 ? -1 : item;
+        if (module == MixFit) adv = true;     // Mix fit always shows its compressor knobs
         fxType = slot >= 0 ? p.getSlotType (slot) : FxNone;
         atts.clear(); sliders.clear(); shown.clear(); shownIds.clear();
         bigAtt.reset(); bigKnob.reset(); segment.reset(); bigDef = nullptr;
@@ -689,7 +694,7 @@ public:
         if (slot < 0)
         {
             for (auto* d : paramsOf (module))
-                if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode)
+                if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode && d->unit != Unit::OnOff)
                     { shown.push_back (d); shownIds.push_back (d->id); }
         }
         else
@@ -725,6 +730,8 @@ public:
         if (fxType == FxSat)  segment = std::make_unique<ParamSegment> (p, slotParamId (slot, 1), std::initializer_list<const char*> { "Tube", "Overdrive" });
         if (segment) addAndMakeVisible (*segment);
         sourceBox.setVisible (module == MixFit);
+        fitAutoBtn.setVisible (module == MixFit);
+        fitAutoBtn.setTooltip (tr ("fitAutoTip", lang));
         if (module == MixFit) refreshSources (true);
 
         auto makeBig = [this] (const ParamDef* d, const String& pid, float resetTo)
@@ -770,6 +777,7 @@ public:
         }
         if (segment && ++slowTick % 10 == 0) segment->sync();
         if (module == MixFit && slowTick % 15 == 0) refreshSources (false);
+        if (module == MixFit) fitAutoBtn.setVisible (p.getLinkTargetSlot() >= 0);
     }
 
     void paint (Graphics& g) override
@@ -850,6 +858,7 @@ public:
         visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, twoRows ? 190.0f : 210.0f);
         if (bigKnob)
             bigKnob->setBounds ((int) visual.getCentreX() - 170, (int) visual.getCentreY() - 65, 130, 130);
+        fitAutoBtn.setBounds ((int) visual.getRight() - 20 - 150, (int) visual.getY() + 12, 150, 26);
 
         const int top = (int) visual.getBottom() + 14;
         if (adv)
@@ -874,6 +883,13 @@ public:
     // plain drag: sideways = frequency, up/down = gain; Alt/Option + drag (or the wheel) = Q
     void mouseMove (const MouseEvent& e) override
     {
+        if (module == MixFit)
+        {
+            bool over = false;
+            for (auto& r : bandRects) over = over || r.contains (e.position);
+            setMouseCursor (over ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+            return;
+        }
         const int n = hitNode (e.position);
         setMouseCursor (n >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
         if (n != hoverNode) { hoverNode = n; repaint(); }
@@ -882,6 +898,20 @@ public:
 
     void mouseDown (const MouseEvent& e) override
     {
+        if (module == MixFit)
+        {
+            for (int b = 0; b < link::numBands; ++b)
+                if (bandRects[(size_t) b].contains (e.position))
+                    if (auto* prm = p.apvts.getParameter (fitBandParamId (b)))
+                    {
+                        prm->beginChangeGesture();
+                        prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
+                        prm->endChangeGesture();
+                        repaint();
+                        return;
+                    }
+            return;
+        }
         dragNode = hitNode (e.position);
         if (dragNode < 0) return;
         dragNodeData = nodes[(size_t) dragNode];
@@ -1436,6 +1466,7 @@ private:
         auto* sl = linked ? &link::Registry::get().slot (slot) : nullptr;
         const bool beatAlive = sl != nullptr && juce::Time::getMillisecondCounterHiRes() - sl->linkStamp.load() < 500.0;
 
+        if (! linked) bandRects = {};
         if (! linked)
         {
             g.setFont (sans (15.0f, true)); g.setColour (col::text);
@@ -1445,55 +1476,86 @@ private:
             return;
         }
 
-        // focus range
-        const float lo = get ("mf_lo"), hi = get ("mf_hi");
+        // auto-tune state
+        {
+            const auto st = p.getFitTuneState();
+            String btn = tr ("fitAuto", lang);
+            if (st == VocalizerProcessor::FitTune::Listening)
+                btn = tr ("fitListening", lang) + u8 ("\xe2\x80\xa6 ") + String (roundToInt (p.getFitTuneProgress() * 100.0f)) + " %";
+            if (fitAutoBtn.getButtonText() != btn) fitAutoBtn.setButtonText (btn);
+        }
+
         const bool freqMode = get ("mf_mode") > 0.5f;
         const float bandW = v.getWidth() / (float) link::numBands;
-        const float barTop = v.getY() + 26, barH = v.getHeight() - 54;
-        const float maxRed = 12.0f;
+        const float barTop = v.getY() + 66, barH = v.getHeight() - 96;
+        const float range = std::max (1.0f, get ("mf_depth"));
+        const float scaleDb = std::max (6.0f, std::ceil (range / 3.0f) * 3.0f);
 
         g.setFont (sans (12.0f)); g.setColour (beatAlive ? col::green : col::muted);
         g.drawText ((beatAlive ? tr ("fitReceiving", lang) + ": " : tr ("fitNoSignal", lang) + ": ") + p.getLinkTargetName(),
                     v.withHeight (18), Justification::centredLeft);
+        {
+            const auto st = p.getFitTuneState();
+            String sub = st == VocalizerProcessor::FitTune::Listening ? tr ("fitWaitPlay", lang)
+                       : p.isFitTuned() ? u8 ("\xe2\x9c\x93 ") + tr ("fitTuned", lang) : tr ("fitBandClick", lang);
+            g.setFont (sans (11.5f)); g.setColour (st == VocalizerProcessor::FitTune::Listening ? col::amber : col::muted);
+            g.drawText (sub, v.withTrimmedTop (20).withHeight (16), Justification::centredLeft);
+        }
 
+        float total = 0;
         for (int b = 0; b < link::numBands; ++b)
         {
             const float f = link::bandCentres[b];
-            const bool inFocus = f >= lo / 1.2f && f <= hi * 1.2f;
-            auto col = Rectangle<float> (v.getX() + b * bandW + 8, barTop, bandW - 16, barH);
-            g.setColour (inFocus ? col::panel : col::bg.brighter (0.02f));
-            g.fillRoundedRectangle (col, 4);
+            const bool on = get (fitBandParamId (b).toRawUTF8()) > 0.5f;
+            auto colR = Rectangle<float> (v.getX() + b * bandW + 5, barTop, bandW - 10, barH);
+            bandRects[(size_t) b] = colR.withTrimmedTop (-22).withTrimmedBottom (-16);
+            g.setColour (on ? col::panel : col::bg.brighter (0.015f));
+            g.fillRoundedRectangle (colR, 4);
+            g.setColour (on ? col::border : col::borderDim);
+            g.drawRoundedRectangle (colR, 4, 1.0f);
 
-            // vocal activity (bottom-up, purple)
-            const float vdb = p.chain.fitBandDb[(size_t) b].load();
-            const float act = jlimit (0.0f, 1.0f, (vdb + 70.0f) / 60.0f);
-            g.setColour (col::accent.withAlpha (0.55f));
-            g.fillRoundedRectangle (col.withTrimmedTop (col.getHeight() * (1.0f - act)).withTrimmedLeft (col.getWidth() * 0.55f), 3);
+            // on/off pill above the band
+            auto pill = Rectangle<float> (colR.getCentreX() - 18, colR.getY() - 20, 36, 15);
+            g.setColour (on ? col::accent : col::bg);
+            g.fillRoundedRectangle (pill, 7.5f);
+            g.setColour (on ? col::accent : col::border);
+            g.drawRoundedRectangle (pill, 7.5f, 1.0f);
+            g.setFont (sans (9.5f, true)); g.setColour (on ? col::text : col::muted);
+            g.drawText (on ? String ("ON") : tr ("bandOff", lang), pill, Justification::centred);
 
-            // reduction of the beat (top-down, orange)
-            const float red = freqMode ? (beatAlive ? sl->reductionDb[(size_t) b].load() : 0.0f)
-                                       : (beatAlive ? sl->broadbandDb.load() : 0.0f);
-            redSmooth[b] += 0.3f * (red - redSmooth[b]);
-            g.setColour (cutColour.withAlpha (0.8f));
-            g.fillRoundedRectangle (col.withHeight (col.getHeight() * jlimit (0.0f, 1.0f, redSmooth[b] / maxRed)).withTrimmedRight (col.getWidth() * 0.5f), 3);
+            // vocal activity (bottom-up, purple, thin)
+            const float act = on ? jlimit (0.0f, 1.0f, (p.chain.fitBandDb[(size_t) b].load() + 70.0f) / 60.0f) : 0.0f;
+            g.setColour (col::accent.withAlpha (0.45f));
+            g.fillRoundedRectangle (colR.withTrimmedTop (colR.getHeight() * (1.0f - act)).withTrimmedLeft (colR.getWidth() * 0.62f).reduced (2, 0), 2);
 
-            g.setFont (mono (10.0f)); g.setColour (col::muted);
-            g.drawText (f >= 1000.f ? String (f / 1000.f, 1) + "k" : String (roundToInt (f)), Rectangle<float> (col.getX(), col.getBottom() + 4, col.getWidth(), 12), Justification::centred);
-            if (redSmooth[b] > 0.3f)
-            {
-                g.setColour (col::text);
-                g.drawText (String::fromUTF8 ("\xe2\x88\x92") + String (redSmooth[b], 1), Rectangle<float> (col.getX(), col.getY() + 4, col.getWidth(), 12), Justification::centred);
-            }
+            // gain reduction of the beat in this band (top-down, orange) + number
+            const float red = ! on || ! beatAlive ? 0.0f : freqMode ? sl->reductionDb[(size_t) b].load() : sl->broadbandDb.load();
+            redSmooth[b] += 0.35f * (red - redSmooth[b]);
+            total = std::max (total, redSmooth[b]);
+            g.setColour (cutColour.withAlpha (on ? 0.85f : 0.3f));
+            g.fillRoundedRectangle (colR.withHeight (colR.getHeight() * jlimit (0.0f, 1.0f, redSmooth[b] / scaleDb)).withTrimmedRight (colR.getWidth() * 0.42f).reduced (2, 0), 2);
+            // range line
+            g.setColour (cutColour.withAlpha (0.35f));
+            g.drawHorizontalLine ((int) (colR.getY() + colR.getHeight() * range / scaleDb), colR.getX() + 2, colR.getRight() - 2);
+
+            g.setFont (mono (10.0f)); g.setColour (on ? col::text : col::muted);
+            g.drawText (redSmooth[b] > 0.05f ? String::fromUTF8 ("\xe2\x88\x92") + String (redSmooth[b], 1) : String ("0.0"),
+                        Rectangle<float> (colR.getX(), colR.getBottom() - 16, colR.getWidth(), 12), Justification::centred);
+            g.setColour (col::muted);
+            g.drawText (f >= 1000.f ? String (f / 1000.f, f >= 2000.f ? 1 : 1) + "k" : String (roundToInt (f)),
+                        Rectangle<float> (colR.getX() - 4, colR.getBottom() + 3, colR.getWidth() + 8, 12), Justification::centred);
         }
-        // legend
+        // legend + total GR
         g.setFont (sans (11.5f));
         const float ly = v.getY();
-        float lx = v.getRight() - 250;
+        float lx = v.getCentreX() - 150;
         g.setColour (cutColour); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
-        g.setColour (col::muted); g.drawText (tr ("beatDucked", lang), Rectangle<float> (lx + 18, ly, 130, 18), Justification::centredLeft);
-        lx += 150;
+        g.setColour (col::muted); g.drawText ("GR " + tr ("beatDucked", lang), Rectangle<float> (lx + 18, ly, 150, 18), Justification::centredLeft);
+        lx += 160;
         g.setColour (col::accent.withAlpha (0.7f)); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
-        g.setColour (col::muted); g.drawText (tr ("vocalBands", lang), Rectangle<float> (lx + 18, ly, 80, 18), Justification::centredLeft);
+        g.setColour (col::muted); g.drawText (tr ("vocalBands", lang), Rectangle<float> (lx + 18, ly, 90, 18), Justification::centredLeft);
+        g.setFont (mono (11.0f)); g.setColour (total > 0.05f ? cutColour : col::muted);
+        g.drawText ("GR max " + String::fromUTF8 ("\xe2\x88\x92") + String (total, 1) + " dB", Rectangle<float> (v.getCentreX() - 150, ly + 18, 200, 16), Justification::centredLeft);
     }
 
     // ---------- Mix fit source list ----------
@@ -1551,6 +1613,8 @@ private:
     String bigId;
     std::vector<NodeData> nodes;
     float inSmooth = 0, gateSmooth = 1, grSmooth = 0, redSmooth[link::numBands] {};
+    std::array<Rectangle<float>, link::numBands> bandRects {};
+    TextButton fitAutoBtn;
 
     // spectrum analyser
     static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
@@ -1608,6 +1672,11 @@ public:
         styleAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, id::style, style);
         addAndMakeVisible (style);
 
+        for (int i = 0; i < numPresets; ++i) preset.addItem (u8 (presetInfo (i).en), i + 1);
+        presetAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, id::preset, preset);
+        preset.onChange = [this] { repaint(); };
+        addAndMakeVisible (preset);
+
         closeHelp.setButtonText ("x");
         closeHelp.onClick = [this] { if (onCloseHelp) onCloseHelp(); };
         addChildComponent (closeHelp);
@@ -1625,6 +1694,10 @@ public:
         output.setVisible (! help);
         style.setVisible (! help);
         style.setTooltip (tr ("styleTip", lang));
+        preset.setVisible (! help);
+        preset.setTooltip (tr ("presetTip", lang));
+        for (int i = 0; i < numPresets; ++i)
+            preset.changeItemText (i + 1, u8 (lang == Lang::CZ ? presetInfo (i).cz : presetInfo (i).en));
         closeHelp.setVisible (help);
         repaint();
     }
@@ -1665,13 +1738,21 @@ public:
         g.drawText (tr ("autoMix", lang), pad, 16, 200, 20, Justification::centredLeft);
         const float tx = (float) amount.getRight() + 16;
         g.setFont (sans (14.0f, true)); g.setColour (col::text);
-        g.drawText (tr ("autoAmount", lang), (int) tx, 50, (int) (w - tx - pad), 20, Justification::centredLeft);
-        drawParagraph (g, tr ("autoAmountDesc", lang), { tx, 72, w - tx - pad, 50 }, sans (12.0f), col::muted);
+        g.drawText (tr ("autoAmount", lang), (int) tx, 46, (int) (w - tx - pad), 20, Justification::centredLeft);
+        drawParagraph (g, tr ("autoAmountDesc", lang), { tx, 68, w - tx - pad, 50 }, sans (12.0f), col::muted);
         g.setFont (mono (12.0f)); g.setColour (col::text);
         g.drawText (String (roundToInt (p.apvts.getRawParameterValue (id::autoAmount)->load() * 100)) + " %",
                     amount.getX(), amount.getBottom() + 2, amount.getWidth(), 16, Justification::centred);
         g.setFont (sans (12.0f)); g.setColour (col::muted);
         g.drawText (tr ("style", lang), pad, style.getY() - 20, 200, 18, Justification::centredLeft);
+        g.drawText (tr ("preset", lang), pad, preset.getY() - 20, 200, 18, Justification::centredLeft);
+        {
+            const auto& pi = presetInfo (roundToInt (p.apvts.getRawParameterValue (id::preset)->load()));
+            g.setFont (sans (11.5f)); g.setColour (col::accentLt.withAlpha (0.9f));
+            g.drawFittedText (u8 (lang == Lang::CZ ? pi.goalCz : pi.goalEn), Rectangle<int> (pad, preset.getBottom() + 4, (int) w - 2 * pad, 44),
+                              Justification::topLeft, 3, 1.0f);
+            g.setFont (sans (12.0f)); g.setColour (col::muted);
+        }
         g.drawText (tr ("character", lang), pad, chars[0].getY() - 20, 200, 18, Justification::centredLeft);
         g.drawText (tr ("output", lang), pad, output.getY() - 20, 200, 18, Justification::centredLeft);
         g.setFont (mono (12.0f)); g.setColour (col::text);
@@ -1689,12 +1770,13 @@ public:
     void resized() override
     {
         const int w = getWidth(), inner = w - 2 * pad;
-        amount.setBounds (pad, 42, 80, 80);
-        style.setBounds (pad, 164, inner, 30);
-        const int bw = (inner - 6) / 2;
+        amount.setBounds (pad, 40, 64, 64);
+        preset.setBounds (pad, 150, inner, 30);
+        style.setBounds (pad, 254, inner, 28);
+        const int bw = (inner - 3 * 4) / 4;
         for (int i = 0; i < numCharacters; ++i)
-            chars[(size_t) i].setBounds (pad + (i % 2) * (bw + 6), 226 + (i / 2) * 38, bw, 32);
-        output.setBounds (pad, 324, inner, 26);
+            chars[(size_t) i].setBounds (pad + i * (bw + 4), 310, bw, 28);
+        output.setBounds (pad, 364, inner, 24);
         reanalyze.setBounds (pad, getHeight() - pad - 40, inner, 40);
         closeHelp.setBounds (w - pad - 28, 16, 28, 28);
     }
@@ -1707,8 +1789,8 @@ private:
     static constexpr int pad = 18;
     Slider amount, output;
     std::unique_ptr<SliderAtt> amountAtt, outputAtt;
-    ComboBox style;
-    std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> styleAtt;
+    ComboBox style, preset;
+    std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> styleAtt, presetAtt;
     std::array<TextButton, numCharacters> chars;
     TextButton reanalyze, closeHelp;
 };
@@ -2233,6 +2315,7 @@ private:
             if (++slow % 6 == 0)
             {
                 strip.repaintTiles();
+                side.repaint();
                 side.syncCharacter();
                 side.repaint();
             }

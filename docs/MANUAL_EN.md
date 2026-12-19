@@ -1,4 +1,4 @@
-# VOCALIZER 1.3 – User Manual
+# VOCALIZER 1.4 – User Manual
 
 VOCALIZER is a VST3 vocal processing plugin. It listens to 30 seconds of solo vocals, measures
 the voice and, following the style you pick (Pop, R&B, Hip-hop, Rock, Acoustic), sets up the whole
@@ -17,7 +17,7 @@ chain: gain staging, gate, EQ, de-esser, compressor, saturation, stereo, delay a
 5. [Controls and screen](#5-controls-and-screen)
 6. [Modules and parameters](#6-modules-and-parameters)
 7. [Mix fit – room for the vocal in the beat](#7-mix-fit--room-for-the-vocal-in-the-beat)
-8. [Auto mix: Style, Auto amount and Character](#8-auto-mix-style-auto-amount-and-character)
+8. [Auto mix: Preset, Style, Auto amount and Character](#8-auto-mix-preset-style-auto-amount-and-character)
 9. [Metering: dBFS and LUFS](#9-metering-dbfs-and-lufs)
 10. [Tips](#10-tips)
 11. [Troubleshooting](#11-troubleshooting)
@@ -298,11 +298,12 @@ See section 7.
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
 | Mode | Sidechain / Frequency | Frequency | switch | **Frequency** – only the clashing frequencies duck. **Sidechain** – the whole beat ducks. |
-| Depth | 0–12 dB | 4 dB | S, T | Maximum reduction of the beat. |
-| Speed | 0–100 % | 50 % | S | How fast the beat ducks and comes back: slow (attack 180 ms, return 900 ms) to fast (50 / 300 ms). |
-| Focus low | 100–2000 Hz | 300 Hz | A | Lower edge of the ducking range. |
-| Focus high | 1–12 kHz | 5 kHz | A | Upper edge of the ducking range. |
-| Sensitivity | 0–100 % | 50 % | A | How quiet singing still triggers ducking. |
+| Range | 0–12 dB | 3 dB | knob, T | The most the beat may duck in a band. It never does more. |
+| Threshold | −30 to +6 dB | −4 dB | knob | How loud the singing must be to duck. 0 dB = your vocal's normal level in that band (measured continuously), −4 dB = ducks at normal singing, positive = only on loud parts. |
+| Ratio | 1–10 : 1 | 2 : 1 | knob | How much it ducks per dB of singing above the threshold (2 : 1 = half a dB). |
+| Attack | 5–500 ms | 80 ms | knob | How fast the beat ducks when you start singing. |
+| Release | 30–3000 ms | 400 ms | knob | How fast the beat comes back when you stop. |
+| Bands | 10 bands, 50 Hz – 8 kHz | 50 and 100 Hz off | graph | Click a band (or its ON/OFF tag) to switch it. A switched-off band is never ducked. |
 
 ### Added effects
 
@@ -346,16 +347,37 @@ A plugin on the vocal cannot change another track by itself, so Mix fit is set u
 2. Click **Use as Link (beat track)** in its window. It switches to **Link** mode: it does nothing
    else but make room for the vocal. The Link takes the track's name (you can rename it).
 3. In the vocal's VOCALIZER open **Mix fit** and pick that track under **Source**.
-4. Press play. The graph shows, for 8 bands, the vocal's activity (purple) and how many dB the
-   beat is currently turned down (orange). The Link window shows the same on the beat side.
+4. Press play. The plugin **tunes Mix fit by itself** (see below). The graph shows, for 10 bands,
+   the vocal's activity (purple) and the **GR** – how many dB the beat is turned down in that band
+   right now (orange, number at the bottom, thin line = Range). **GR max** above is the largest.
 
-**Smoothness:** the beat ducks slowly and softly, without jumps. The plugin follows the vocal's
-level over a longer window, holds through short gaps between syllables, blends each band with its
-neighbours (no sharp notch in one spot), and the beat's gain goes through two smoothing stages with a
-rate limit (max. ~25–60 dB/s down, ~10–25 dB/s back, depending on Speed). The beat never ducks more
-than **Depth**.
+### How the ducking works
 
-All Mix fit settings (Mode, Depth, Speed, Focus, Sensitivity) live in the plugin **on the vocal**
+Mix fit is a **multiband compressor on the beat, driven by your voice**. In every band that is on,
+it compares the vocal's level with **Threshold**; whatever is above ducks the beat by **Ratio**, at
+the speed of **Attack** and **Release**, and never more than **Range**.
+
+- Neighbouring bands overlap; the plugin accounts for that, so the GR in the graph is what the beat
+  really gets (3 dB in several adjacent bands gives 3 dB, not 6).
+- Short gaps between syllables are held and the gain goes through two smoothing stages, so the
+  beat doesn't pump.
+- **Bass and sub** (50 and 100 Hz) are **off** by default – kick and bass keep the groove.
+- Want gentler ducking? Lower **Range** or **Ratio**, or lengthen **Attack**.
+
+### Auto-tune
+
+The first time you pick a beat track under **Source**, the plugin starts listening by itself (the
+button shows **Listening… %**). Just play the song – it needs about **8 s** of vocal and beat playing
+together. Then it sets:
+
+- **bands**: on where the vocal really lives and the beat covers it (never bass or sub),
+- **Range** and **Ratio** from how much the beat masks the vocal (gently – Range max. 4 dB),
+- **Release** from the tempo (about half a beat), **Attack** 80 ms, **Threshold** −4 dB.
+
+The result shows "✓ Tuned automatically" and becomes the new automatic setting (**Reset to auto**
+goes back to it). Re-tune any time with the **Auto-tune** button.
+
+All Mix fit settings (Mode, Range, Threshold, Ratio, Attack, Release, bands) live in the plugin **on the vocal**
 and can be automated. Turn the Link back into a normal VOCALIZER with **Switch back to vocal mode**.
 
 > **Important:** Mix fit works when both tracks run in the **same DAW process** – the default in
@@ -363,7 +385,29 @@ and can be automated. Turn the Link back into a normal VOCALIZER with **Switch b
 > "Make bridged", Bitwig sandbox *Individually*), the Link does not appear under Source – turn off
 > separate hosting for both VOCALIZERs (in Bitwig use *Together* or *Within Bitwig*).
 
-## 8. Auto mix: Style, Auto amount and Character
+## 8. Auto mix: Preset, Style, Auto amount and Character
+
+### Preset
+
+A preset is **a goal for the sound**. Pick it in the right panel above Style; the line below tells
+you what it aims for. The preset adapts to your voice: its EQ moves are added to the analysis'
+corrections, everything else (saturation, delay, reverb, stereo) is set to the preset's values.
+Choosing a preset **overwrites the modules, including your edits** (not the added effects or
+Mix fit). Character is added on top of the preset too.
+
+| Preset | Goal |
+|---|---|
+| **None (style only)** | No preset – the analysis and the Style decide. |
+| **Warm vocal** | Thick, soft and close. Body kept, highs rounded off, tube warmth, dark short room. |
+| **Airy vocal** | Open and breathy. Silky top end, tight low end, sibilance under control, light bright space. |
+| **Dreamy vocal** | Floating and wide. Long soft reverb, dotted (1/4 D) echoes, wide doubler. |
+| **Upfront vocal** | In your face. Dense compression, forward presence, Overdrive, almost dry. |
+| **Intimate vocal** | Close and personal, like a whisper in the ear. Natural tone, very little space. |
+| **Big pop vocal** | Polished radio pop. Bright, wide, glued, with a doubler and a shiny reverb. |
+| **Dark & moody** | Dark and emotional. Rolled-off highs, warm saturation, long dark reverb and echoes. |
+| **Radio / Lo-fi** | Old radio or phone. Narrow band, pushed mids, Overdrive, small dark room. |
+
+![Preset](images/preset-en.png)
 
 ### Style
 
@@ -421,9 +465,10 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 | DAW doesn't list the plugin | Check the VST3 folder and rescan plugins. |
 | Analysis stuck on "Waiting for audio" | Press play; the track must have signal above −80 dBFS. |
 | The Link is not under Source | Both instances must run in the same DAW process (section 7); the Link must be on (window "VOCALIZER Link"). |
-| Mix fit "pumps" | Lower **Speed** (slower, softer ducking) or **Depth**. |
+| Mix fit pumps or ducks too much | Lower **Range** or **Ratio**, lengthen **Attack**/**Release**, or click **Auto-tune**. |
+| Mix fit ducks the bass | Switch off the 50 and 100 Hz bands (click them in the graph). |
 | The tiles don't fit | There is a scrollbar under the tiles; the mouse wheel scrolls the row too. |
-| Mix fit does nothing | Check the Mix fit switch on its tile, Depth > 0, and that both the beat and the vocal play. The green line above the graph shows the status. |
+| Mix fit does nothing | Check the Mix fit switch on its tile, Range > 0, bands switched on, and that both the beat and the vocal play. The green line above the graph shows the status. |
 | Word starts/ends get cut | Lower **Gate** or raise **Gate release**. |
 | Vocal sounds squashed | Lower the compressor **Amount** or **Auto amount**. |
 
@@ -432,12 +477,13 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 - VST3, 64-bit; Mac universal (arm64 + x86_64), Windows x64.
 - Mono or stereo in, stereo out.
 - Latency: a few samples (saturation oversampling), 0 in Link mode; compensated by the DAW.
-- Mix fit: 8 bands (180 Hz – 7.5 kHz), dynamic EQ on the beat (overlapping bands, Q 1);
-  smoothing: 120–250 ms hold, two-stage attack/release, rate limit; the vocal data is passed every
-  block (at most one audio block of delay).
+- Mix fit: 10 bands (50 Hz – 8 kHz), dynamic EQ on the beat (bells at Q 1.2; gains solved through
+  the overlap matrix so the resulting dip matches the GR); compressor curve with a 6 dB soft knee on
+  the vocal's activity relative to its continuously measured normal level; hold up to 250 ms,
+  two-stage attack/release with a rate limit; the vocal data is passed every block.
 - Added effects: up to 8 slots; their saturation uses anti-aliasing (ADAA) without oversampling,
   so adding them doesn't change the plugin's latency.
-- State (parameters, analysis, style, language, units, chain order, added effects, Link mode and Source) is saved with the project.
+- State (parameters, analysis, preset, style, Mix fit auto-tune result, language, units, chain order, added effects, Link mode and Source) is saved with the project.
 - Built with JUCE 8.
 
 ### Planned

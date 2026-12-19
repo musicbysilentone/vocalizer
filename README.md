@@ -33,7 +33,10 @@ které stáhne zip do složky Stažené soubory.
 - **Simple / Advanced** – 1–3 posuvníky na modul, nebo všechny parametry.
 - **Nápověda** ke každému modulu – co dělá a kdy na něj sáhnout.
 - **Styl** (Pop, R&B, Hip-hop, Rock, Acoustic) – automatika míří na profesionální zvuk žánru.
-- **Mix fit** – beat plynule uhne vokálu jen tam, kde se s ním tluče (druhý VOCALIZER na beatu v režimu Link).
+- **Presety s cílem** – Warm, Airy, Dreamy, Upfront, Intimate, Big pop, Dark & moody, Radio / Lo-fi; přizpůsobí se analýze hlasu.
+- **Mix fit** – beat plynule uhne vokálu jen tam, kde se s ním tluče (druhý VOCALIZER na beatu v režimu Link):
+  10pásmový ducking s Threshold, Ratio, Attack, Release, Range, vypínatelnými pásmy a GR u každého pásma;
+  **auto-ladění** si samo poslechne vokál i beat a nastaví ho.
 - **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat,
   **Alt/Option + tažení mění Q**, gain pásem až ±36 dB.
 - **Saturace Tube / Overdrive**, **EQ reverbu** s grafem.

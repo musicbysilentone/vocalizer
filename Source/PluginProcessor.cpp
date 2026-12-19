@@ -21,8 +21,8 @@ const Binding bindings[] = {
     { "rv_mix", &dsp::Settings::rvMix },       { "rv_size", &dsp::Settings::rvSize },      { "rv_predelay", &dsp::Settings::rvPredelay },
     { "rv_damp", &dsp::Settings::rvDamp },     { "rv_lowcut", &dsp::Settings::rvLowcut }, { "rv_highcut", &dsp::Settings::rvHighcut },
     { "rv_mid", &dsp::Settings::rvMid },       { "rv_mid_freq", &dsp::Settings::rvMidFreq },
-    { "mf_depth", &dsp::Settings::mfDepth },   { "mf_speed", &dsp::Settings::mfSpeed },   { "mf_mode", &dsp::Settings::mfMode },
-    { "mf_lo", &dsp::Settings::mfLo },         { "mf_hi", &dsp::Settings::mfHi },         { "mf_sens", &dsp::Settings::mfSens },
+    { "mf_depth", &dsp::Settings::mfDepth },   { "mf_thr", &dsp::Settings::mfThr },       { "mf_mode", &dsp::Settings::mfMode },
+    { "mf_ratio", &dsp::Settings::mfRatio },   { "mf_atk", &dsp::Settings::mfAtk },       { "mf_rel", &dsp::Settings::mfRel },
     { "sw_width", &dsp::Settings::swWidth },   { "sw_double", &dsp::Settings::swDouble },  { "sw_mono", &dsp::Settings::swMono },
 };
 constexpr int numBindings = (int) (sizeof (bindings) / sizeof (bindings[0]));
@@ -58,6 +58,9 @@ VocalizerProcessor::VocalizerProcessor()
     apvts.addParameterListener (id::autoAmount, this);
     apvts.addParameterListener (id::character, this);
     apvts.addParameterListener (id::style, this);
+    apvts.addParameterListener (id::preset, this);
+    for (int b = 0; b < link::numBands; ++b) fitBandRaw[b] = apvts.getRawParameterValue (fitBandParamId (b));
+    fitTuner.startTimerHz (10);
 
     uiState.setProperty ("lang", 0, nullptr);
     uiState.setProperty ("advanced", false, nullptr);
@@ -69,6 +72,7 @@ VocalizerProcessor::VocalizerProcessor()
 
 VocalizerProcessor::~VocalizerProcessor()
 {
+    fitTuner.stopTimer();
     if (ownSlot >= 0) link::Registry::get().release (ownSlot);
     cancelPendingUpdate();
     analysisThread.stopThread (4000);
@@ -121,10 +125,14 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             const double age = juce::Time::getMillisecondCounterHiRes() - sl.vocalStamp.load();
             in.active = sl.enabled.load() != 0 && age < 400.0;
             in.mode = sl.mode.load();
-            for (int b = 0; b < link::numBands; ++b) in.vocalBandDb[b] = sl.vocalBandDb[(size_t) b].load();
+            for (int b = 0; b < link::numBands; ++b)
+            {
+                in.vocalBandDb[b] = sl.vocalBandDb[(size_t) b].load();
+                in.vocalActDb[b] = sl.vocalActDb[(size_t) b].load();
+            }
             in.vocalLevelDb = sl.vocalLevelDb.load();
-            in.depth = sl.depth.load(); in.speed = sl.speed.load();
-            in.lo = sl.lo.load(); in.hi = sl.hi.load(); in.sens = sl.sens.load();
+            in.depth = sl.depth.load(); in.thr = sl.thr.load(); in.ratio = sl.ratio.load();
+            in.atk = sl.atk.load(); in.rel = sl.rel.load(); in.bandMask = sl.bandMask.load();
         }
         fitProc.process (buffer, in);
         if (idx >= 0)
@@ -187,10 +195,12 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         for (int j = 0; j < (int) sp.params.size(); ++j)
             settings.slotVal[k][j] = fxToValue (sp.params[(size_t) j], slotRaw[k][j]->load());
     }
+    for (int b = 0; b < link::numBands; ++b) settings.mfBand[b] = fitBandRaw[b]->load();
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
             if (auto bpm = pos->getBpm())
                 settings.bpm = *bpm;
+    lastBpm.store (settings.bpm);
 
     chain.process (buffer, settings);
 
@@ -204,11 +214,17 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             sl.enabled.store (on ? 1 : 0);
             if (on)
             {
-                for (int b = 0; b < link::numBands; ++b) sl.vocalBandDb[(size_t) b].store (chain.fitBandDb[(size_t) b].load());
+                int mask = 0;
+                for (int b = 0; b < link::numBands; ++b)
+                {
+                    sl.vocalBandDb[(size_t) b].store (chain.fitBandDb[(size_t) b].load());
+                    sl.vocalActDb[(size_t) b].store (chain.fitActDb[(size_t) b].load());
+                    if (settings.mfBand[b] > 0.5f) mask |= 1 << b;
+                }
                 sl.vocalLevelDb.store (chain.fitLevelDb.load());
                 sl.mode.store (settings.mfMode > 0.5f ? 1 : 0);
-                sl.depth.store (settings.mfDepth); sl.speed.store (settings.mfSpeed);
-                sl.lo.store (settings.mfLo); sl.hi.store (settings.mfHi); sl.sens.store (settings.mfSens);
+                sl.depth.store (settings.mfDepth); sl.thr.store (settings.mfThr); sl.ratio.store (settings.mfRatio);
+                sl.atk.store (settings.mfAtk); sl.rel.store (settings.mfRel); sl.bandMask.store (mask);
                 sl.vocalStamp.store (juce::Time::getMillisecondCounterHiRes());
             }
         }
@@ -284,14 +300,20 @@ void VocalizerProcessor::handleAsyncUpdate()
         uiState.setProperty ("analysisDone", (int) juce::Time::getMillisecondCounter(), nullptr); // pings the editor
     }
 
+    if (presetChanged.exchange (false))
+    {
+        autoParamChanged.store (false);
+        applyAuto (true);
+    }
     if (autoParamChanged.exchange (false))
         applyAuto (false);
 }
 
-void VocalizerProcessor::parameterChanged (const juce::String&, float)
+void VocalizerProcessor::parameterChanged (const juce::String& pid, float)
 {
     if (ignoreAutoChanges) return;
-    autoParamChanged.store (true);
+    if (pid == id::preset) presetChanged.store (true);   // an explicit choice: overwrites edited modules
+    else autoParamChanged.store (true);
     triggerAsyncUpdate();
 }
 
@@ -344,17 +366,51 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
     };
     static const Style styles[numStyles] = {
         // Pop: bright, dense, upfront, polished space
-        { 2.0f, -3.0f, -14.0f, 3500, 0.65f, 0.60f,  0.10f, 0, 0.22f, 0.50f, 1, 0.10f, 0.25f, 0.12f, 0.45f, 300, 9000, 1.15f, 0.15f, 4.0f },
+        { 2.0f, -3.0f, -14.0f, 3500, 0.65f, 0.60f,  0.10f, 0, 0.22f, 0.50f, 1, 0.10f, 0.25f, 0.12f, 0.45f, 300, 9000, 1.15f, 0.15f, 3.0f },
         // R&B: smooth, warm, wide, longer space
-        { 2.5f, -3.5f, -14.5f, 3000, 0.60f, 0.45f,  0.05f, 0, 0.20f, 0.50f, 0, 0.12f, 0.30f, 0.16f, 0.60f, 250, 8000, 1.20f, 0.20f, 4.0f },
+        { 2.5f, -3.5f, -14.5f, 3000, 0.60f, 0.45f,  0.05f, 0, 0.20f, 0.50f, 0, 0.12f, 0.30f, 0.16f, 0.60f, 250, 8000, 1.20f, 0.20f, 3.0f },
         // Hip-hop: dry, punchy, forward, gritty
-        { 2.0f, -2.5f, -16.0f, 3500, 0.75f, 0.80f,  0.10f, 1, 0.18f, 0.35f, 2, 0.06f, 0.20f, 0.06f, 0.30f, 400, 7000, 1.05f, 0.08f, 5.0f },
+        { 2.0f, -2.5f, -16.0f, 3500, 0.75f, 0.80f,  0.10f, 1, 0.18f, 0.35f, 2, 0.06f, 0.20f, 0.06f, 0.30f, 400, 7000, 1.05f, 0.08f, 3.5f },
         // Rock: mid-forward, driven, controlled
-        { 2.5f, -2.0f, -17.0f, 2800, 0.70f, 0.65f,  0.00f, 1, 0.30f, 0.45f, 1, 0.08f, 0.25f, 0.10f, 0.50f, 300, 7500, 1.10f, 0.12f, 4.0f },
+        { 2.5f, -2.0f, -17.0f, 2800, 0.70f, 0.65f,  0.00f, 1, 0.30f, 0.45f, 1, 0.08f, 0.25f, 0.10f, 0.50f, 300, 7500, 1.10f, 0.12f, 3.0f },
         // Acoustic: natural, open, gentle
-        { 3.5f, -4.5f, -16.0f, 3200, 0.40f, 0.35f, -0.05f, 0, 0.10f, 0.40f, 0, 0.07f, 0.20f, 0.14f, 0.55f, 200, 9000, 1.05f, 0.05f, 3.0f },
+        { 3.5f, -4.5f, -16.0f, 3200, 0.40f, 0.35f, -0.05f, 0, 0.10f, 0.40f, 0, 0.07f, 0.20f, 0.14f, 0.55f, 200, 9000, 1.05f, 0.05f, 2.5f },
     };
     const auto& st = styles[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
+
+    // Presets: a goal for the sound. EQ moves are added to the analysis' corrections (so they suit
+    // the voice); everything else is set to the preset's value. K = keep what the style says.
+    constexpr float K = -999.0f;
+    struct Preset
+    {
+        float mud, pres, presFreq, air, airFreq, lowCut;       // EQ (dB added, Hz)
+        float comp, deess;                                      // added to the amounts
+        float satType, drive, satMix, tone;                     // saturation
+        float dlTime, dlMix, dlFb, dlTone;                      // delay
+        float rvMix, rvSize, rvDamp, rvPre, rvLow, rvHigh;     // reverb
+        float width, dbl;                                       // stereo
+    };
+    static const Preset presets[numPresets] = {
+        { 0, 0, K, 0, K, K,              0, 0,           K, K, K, K,              K, K, K, K,              K, K, K, K, K, K,              K, K },
+        // Warm: body kept, highs rounded, tube, dark short room
+        { 1.5f, -1.0f, K, -2.5f, 8000, K,  0.05f, 0.05f,  0, 0.38f, 0.6f, -0.4f,  2, 0.08f, 0.25f, 2500,  0.14f, 0.5f, 0.7f, 30, 250, 5500,  1.10f, 0.10f },
+        // Airy: silky top, tight bottom, sibilance controlled, light bright space
+        { -1.0f, 0.5f, K, 4.5f, 11000, K,  0.0f, 0.15f,   0, 0.12f, 0.4f, 0.3f,   2, 0.06f, 0.2f, 6000,   0.16f, 0.45f, 0.3f, 35, 350, 12000, 1.20f, 0.15f },
+        // Dreamy: long soft reverb, dotted echoes, wide
+        { -0.5f, -1.5f, K, 2.5f, 9000, K,  0.05f, 0.1f,   0, 0.15f, 0.4f, 0.0f,   4, 0.22f, 0.5f, 3000,   0.38f, 0.9f, 0.45f, 60, 300, 8000, 1.40f, 0.35f },
+        // Upfront: dense, forward, gritty, almost dry
+        { -1.0f, 2.0f, K, 1.0f, 10000, K,  0.15f, 0.1f,   1, 0.25f, 0.45f, 0.2f,  2, 0.05f, 0.15f, 4000,  0.05f, 0.3f, 0.6f, 10, 450, 7000,  1.00f, 0.05f },
+        // Intimate: natural, very little space
+        { 0.5f, -0.5f, K, 1.5f, 10000, K,  0.0f, 0.0f,    0, 0.10f, 0.3f, 0.0f,   2, 0.0f, 0.2f, 4000,    0.07f, 0.25f, 0.6f, 15, 400, 7000,  1.00f, 0.0f },
+        // Big pop: bright, wide, glued, doubler, shiny reverb
+        { -1.0f, 1.5f, K, 3.0f, 10000, K,  0.1f, 0.1f,    0, 0.25f, 0.5f, 0.2f,   2, 0.12f, 0.28f, 5000,  0.18f, 0.6f, 0.4f, 25, 300, 10000, 1.25f, 0.25f },
+        // Dark & moody: rolled-off highs, warm drive, long dark reverb and echoes
+        { 0.5f, -2.0f, K, -3.0f, 8000, K,  0.05f, 0.0f,   0, 0.30f, 0.55f, -0.5f, 0, 0.14f, 0.4f, 2000,   0.30f, 0.8f, 0.75f, 40, 250, 4500,  1.20f, 0.15f },
+        // Radio / Lo-fi: narrow band, pushed mids, overdrive
+        { 0.0f, 4.0f, 1800, -12.0f, 3500, 380, 0.15f, -0.1f, 1, 0.45f, 0.7f, -0.2f, 2, 0.10f, 0.3f, 2500,  0.08f, 0.3f, 0.8f, 10, 500, 4000,  0.90f, 0.0f },
+    };
+    const auto& ps = presets[juce::jlimit (0, numPresets - 1, juce::roundToInt (getParam (id::preset)))];
+    auto pick = [K] (float presetValue, float styleValue) { return presetValue == K ? styleValue : presetValue; };
 
     // EQ: correct the measured balance towards the style's target
     const float mudCut  = juce::jlimit (-6.0f, 0.0f, -0.7f * (r.relMud - st.mudT));
@@ -374,8 +430,37 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
         { "rv_lowcut", st.rvLow }, { "rv_highcut", st.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
         { "sw_width", 1.0f + (st.width - 1.0f) * a + c.width }, { "sw_double", st.dbl * a }, { "sw_mono", 120.0f },
-        { "mf_depth", st.fitDepth }, { "mf_speed", 0.5f }, { "mf_mode", 1.0f }, { "mf_lo", 300.0f }, { "mf_hi", 5000.0f }, { "mf_sens", 0.5f },
+        { "mf_depth", st.fitDepth }, { "mf_thr", -4.0f }, { "mf_ratio", 2.0f }, { "mf_atk", 80.0f }, { "mf_rel", 400.0f }, { "mf_mode", 1.0f },
     };
+    for (int b = 0; b < link::numBands; ++b) v[fitBandParamId (b)] = link::bandCentres[b] >= 150.0f ? 1.0f : 0.0f;
+
+    // preset on top
+    {
+        auto add = [&v] (const char* k, float d) { v[k] += d; };
+        add ("eq_mud", ps.mud); add ("eq_pres", ps.pres); add ("eq_air", ps.air);
+        v["eq_pres_freq"] = pick (ps.presFreq, v["eq_pres_freq"]);
+        v["eq_air_freq"] = pick (ps.airFreq, 10000.0f);
+        v["eq_lowcut"] = pick (ps.lowCut, v["eq_lowcut"]);
+        add ("cp_amount", ps.comp); add ("ds_amount", ps.deess);
+        v["st_type"] = pick (ps.satType, v["st_type"]);
+        if (ps.drive != K) v["st_drive"] = ps.drive + c.drive;
+        v["st_mix"] = pick (ps.satMix, v["st_mix"]);
+        if (ps.tone != K) v["st_tone"] = ps.tone + c.tone;
+        v["dl_time"] = pick (ps.dlTime, v["dl_time"]);
+        if (ps.dlMix != K) v["dl_mix"] = ps.dlMix + c.dl;
+        v["dl_fb"] = pick (ps.dlFb, v["dl_fb"]);
+        v["dl_tone"] = pick (ps.dlTone, v["dl_tone"]);
+        if (ps.rvMix != K) v["rv_mix"] = ps.rvMix + c.rv;
+        v["rv_size"] = pick (ps.rvSize, v["rv_size"]);
+        v["rv_damp"] = pick (ps.rvDamp, v["rv_damp"]);
+        v["rv_predelay"] = pick (ps.rvPre, v["rv_predelay"]);
+        v["rv_lowcut"] = pick (ps.rvLow, v["rv_lowcut"]);
+        v["rv_highcut"] = pick (ps.rvHigh, v["rv_highcut"]);
+        if (ps.width != K) v["sw_width"] = ps.width + c.width;
+        v["sw_double"] = pick (ps.dbl, v["sw_double"]);
+    }
+    // Mix fit tuned by listening to vocal + beat wins over the style defaults
+    for (auto& [k, val] : tunedFit) v[k] = val;
 
     for (int m = 0; m < NumModules; ++m)
     {
@@ -525,6 +610,10 @@ void VocalizerProcessor::getStateInformation (juce::MemoryBlock& dest)
     }
     root.appendChild (chainTree, nullptr);
 
+    juce::ValueTree fitTree ("FitTune");
+    for (auto& [k, val] : tunedFit) fitTree.setProperty (k, val, nullptr);
+    root.appendChild (fitTree, nullptr);
+
     juce::ValueTree ui ("UI");
     for (auto key : { "lang", "advanced", "skipped", "selected", "units" })
         ui.setProperty (key, uiState.getProperty (key), nullptr);
@@ -569,6 +658,16 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
         publishOrder();
     }
 
+    tunedFit.clear();
+    if (auto fitTree = root.getChildWithName ("FitTune"); fitTree.isValid())
+        for (int i = 0; i < fitTree.getNumProperties(); ++i)
+        {
+            const auto k = fitTree.getPropertyName (i);
+            tunedFit[k.toString()] = (float) fitTree.getProperty (k);
+        }
+    fitTuneAutoStarted = ! tunedFit.empty();
+    fitTuneState = tunedFit.empty() ? FitTune::Idle : FitTune::Done;
+
     ignoreAutoChanges = true;
     if (auto params = root.getChildWithName (apvts.state.getType()); params.isValid())
         apvts.replaceState (params);
@@ -597,6 +696,93 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
         refreshLinkTarget();
     }
     uiState.setProperty ("autoApplied", (int) juce::Time::getMillisecondCounter(), nullptr);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Mix fit auto-tune
+// ------------------------------------------------------------------------------------------------
+void VocalizerProcessor::startFitTune()
+{
+    tuneFrames.clear();
+    fitTuneState = FitTune::Listening;
+    uiState.setProperty ("fitTune", (int) juce::Time::getMillisecondCounter(), nullptr);
+}
+
+void VocalizerProcessor::fitTuneTick()
+{
+    if (linkMode.load()) return;
+    // first time a beat is linked and nothing was tuned yet: do it by itself
+    if (fitTuneState == FitTune::Idle && ! fitTuneAutoStarted && tunedFit.empty() && targetSlot.load() >= 0)
+    {
+        fitTuneAutoStarted = true;
+        startFitTune();
+    }
+    if (fitTuneState != FitTune::Listening) return;
+    const int t = targetSlot.load();
+    if (t < 0 || getParam ("mf_on") < 0.5f) return;
+    auto& sl = link::Registry::get().slot (t);
+    const bool beatAlive = juce::Time::getMillisecondCounterHiRes() - sl.linkStamp.load() < 400.0;
+    float beatTop = -200.0f;
+    for (auto& b : sl.beatBandDb) beatTop = std::max (beatTop, b.load());
+    if (! beatAlive || ! chain.fitActive.load() || beatTop < -70.0f) return;   // wait until both play
+
+    TuneFrame f {};
+    for (int b = 0; b < link::numBands; ++b)
+    {
+        f.vocal[b] = chain.fitBandDb[(size_t) b].load();
+        f.beat[b] = sl.beatBandDb[(size_t) b].load();
+    }
+    tuneFrames.push_back (f);
+    if ((int) tuneFrames.size() % 5 == 0) uiState.setProperty ("fitTune", (int) juce::Time::getMillisecondCounter(), nullptr);
+    if ((int) tuneFrames.size() >= tuneFramesNeeded) finishFitTune();
+}
+
+void VocalizerProcessor::finishFitTune()
+{
+    auto median = [this] (int band, bool beat)
+    {
+        std::vector<float> x;
+        for (auto& f : tuneFrames) x.push_back (beat ? f.beat[band] : f.vocal[band]);
+        std::nth_element (x.begin(), x.begin() + (long) x.size() / 2, x.end());
+        return x[x.size() / 2];
+    };
+    float voc[link::numBands], bt[link::numBands], vTop = -200.0f;
+    for (int b = 0; b < link::numBands; ++b) { voc[b] = median (b, false); bt[b] = median (b, true); vTop = std::max (vTop, voc[b]); }
+
+    // a band is ducked where the vocal really lives and the beat covers it; never bass / sub
+    std::map<juce::String, float> r;
+    int enabledCount = 0;
+    float masking = 0;
+    for (int b = 0; b < link::numBands; ++b)
+    {
+        const bool on = link::bandCentres[b] >= 150.0f && voc[b] > vTop - 22.0f && bt[b] - voc[b] > -10.0f;
+        r[fitBandParamId (b)] = on ? 1.0f : 0.0f;
+        if (on) { ++enabledCount; masking += juce::jlimit (0.0f, 20.0f, bt[b] - voc[b]); }
+    }
+    if (enabledCount == 0)   // nothing clashes clearly: the vocal's core range
+        for (int b = 0; b < link::numBands; ++b)
+            r[fitBandParamId (b)] = link::bandCentres[b] >= 300.0f && link::bandCentres[b] <= 5000.0f ? 1.0f : 0.0f;
+    masking = enabledCount > 0 ? masking / (float) enabledCount : 6.0f;
+
+    // more masking -> a bit more range and ratio, but gently (never more than 4 dB by itself)
+    r["mf_depth"] = juce::jlimit (1.5f, 4.0f, 1.5f + 0.15f * masking);
+    r["mf_ratio"] = juce::jlimit (1.5f, 3.0f, 1.5f + masking / 10.0f);
+    r["mf_thr"] = -4.0f;
+    r["mf_atk"] = 80.0f;
+    // release follows the tempo: about half a beat, so the beat is back before the next hit
+    const double bpm = juce::jlimit (60.0, 200.0, lastBpm.load());
+    r["mf_rel"] = (float) juce::jlimit (180.0, 700.0, 0.5 * 60000.0 / bpm);
+    r["mf_mode"] = 1.0f;
+
+    tunedFit = r;
+    for (auto& [k, val] : r)
+    {
+        setParam (k, val);
+        autoValues[k] = val;
+    }
+    tuneFrames.clear();
+    fitTuneState = FitTune::Done;
+    uiState.setProperty ("fitTune", (int) juce::Time::getMillisecondCounter(), nullptr);
 }
 
 // ------------------------------------------------------------------------------------------------

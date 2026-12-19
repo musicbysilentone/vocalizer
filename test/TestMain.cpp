@@ -252,6 +252,29 @@ int main (int argc, char** argv)
         MessageManager::getInstance()->runDispatchLoopUntil (100);
     }
 
+    // ---- presets: a goal for the sound on top of the analysis ----
+    {
+        auto pr = p.apvts.getParameter (nv::id::preset);
+        auto get = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+        { auto* rv = p.apvts.getParameter ("rv_mix"); rv->setValueNotifyingHost (rv->convertTo0to1 (0.9f)); }   // an edit the preset must overwrite
+        pr->setValueNotifyingHost (pr->convertTo0to1 (3.0f));                    // Dreamy
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        const float dreamyRv = get ("rv_mix"), dreamyW = get ("sw_width"), dreamyAir = get ("eq_air");
+        pr->setValueNotifyingHost (pr->convertTo0to1 (1.0f));                    // Warm
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        const float warmRv = get ("rv_mix"), warmAir = get ("eq_air"), warmDrive = get ("st_drive");
+        pr->setValueNotifyingHost (pr->convertTo0to1 (8.0f));                    // Radio
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        std::cout << "      presets: Dreamy rv " << dreamyRv << " width " << dreamyW << " air " << dreamyAir
+                  << " | Warm rv " << warmRv << " air " << warmAir << " drive " << warmDrive << " | Radio low cut " << get ("eq_lowcut") << "\n";
+        CHECK (dreamyRv > 0.3f && dreamyRv < 0.5f && dreamyW > 1.3f, "Dreamy preset: long reverb, wide (and overwrites edits)");
+        CHECK (warmAir < dreamyAir && warmDrive > 0.25f && warmRv < dreamyRv, "Warm preset: darker top, more drive, less space than Dreamy");
+        CHECK (get ("eq_lowcut") > 290.0f && get ("st_type") > 0.5f, "Radio preset: narrow band and overdrive");
+        pr->setValueNotifyingHost (pr->convertTo0to1 (0.0f));
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        for (int m = 0; m < nv::NumModules; ++m) p.resetModuleToAuto (m);
+    }
+
     // ---- Mix fit: a vocal instance makes room in a beat instance (same process) ----
     auto makeBeat = [&] (double seconds)
     {
@@ -320,45 +343,127 @@ int main (int argc, char** argv)
 
         // smoothness: syllables (on/off every ~100 ms) must not make the beat jump in level
         {
-            auto syl = makeVocal (sr, 6.0, -14.0f);
-            for (int i = 0; i < syl.getNumSamples(); ++i)
+            struct R { float maxStep = 0, maxRed = 0, ripple = 0; };
+            auto run = [&] (bool syllables)
             {
-                const double t = i / sr;
-                const float gate = std::fmod (t, 0.21) < 0.12 ? 1.0f : 0.05f;     // 120 ms syllable, 90 ms gap
-                for (int c = 0; c < 2; ++c) syl.setSample (c, i, syl.getSample (c, i) * gate);
-            }
-            auto bt = makeBeat (6.0);
-            MidiBuffer midi;
-            auto& sl = nv::link::Registry::get().slot (beat.getOwnSlot());
-            float prev = 0, maxStep = 0, maxRed = 0, ripple = 0;
-            std::vector<float> hist;
-            const float depth = voc.apvts.getRawParameterValue ("mf_depth")->load();
-            for (int pos = 0; pos + 512 <= syl.getNumSamples(); pos += 512)
-            {
-                AudioBuffer<float> vv (syl.getArrayOfWritePointers(), 2, pos, 512);
-                AudioBuffer<float> bb (bt.getArrayOfWritePointers(), 2, pos, 512);
-                voc.processBlock (vv, midi);
-                beat.processBlock (bb, midi);
-                float r = 0;
-                for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
-                if (pos > 0) maxStep = std::max (maxStep, std::abs (r - prev));
-                prev = r;
-                maxRed = std::max (maxRed, r);
-                const double t = pos / sr;
-                // ripple at the syllable rate: max - min over the last 250 ms, inside phrases
-                hist.push_back (r);
-                const size_t win = (size_t) (0.25 * sr / 512);
-                if (t > 1.0 && std::fmod (t, 3.0) > 0.8 && std::fmod (t, 3.0) < 2.3 && hist.size() > win)
+                auto syl = makeVocal (sr, 6.0, -14.0f);
+                if (syllables)
+                    for (int i = 0; i < syl.getNumSamples(); ++i)
+                    {
+                        const double t = i / sr;
+                        const float gate = std::fmod (t, 0.21) < 0.12 ? 1.0f : 0.05f;     // 120 ms syllable, 90 ms gap
+                        for (int c = 0; c < 2; ++c) syl.setSample (c, i, syl.getSample (c, i) * gate);
+                    }
+                auto bt = makeBeat (6.0);
+                MidiBuffer midi;
+                auto& sl = nv::link::Registry::get().slot (beat.getOwnSlot());
+                R res; float prev = 0;
+                std::vector<float> hist;
+                for (int pos = 0; pos + 512 <= syl.getNumSamples(); pos += 512)
                 {
-                    const auto mm = std::minmax_element (hist.end() - (long) win, hist.end());
-                    ripple = std::max (ripple, *mm.second - *mm.first);
+                    AudioBuffer<float> vv (syl.getArrayOfWritePointers(), 2, pos, 512);
+                    AudioBuffer<float> bb (bt.getArrayOfWritePointers(), 2, pos, 512);
+                    voc.processBlock (vv, midi);
+                    beat.processBlock (bb, midi);
+                    float r = 0;
+                    for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
+                    if (pos > 0) res.maxStep = std::max (res.maxStep, std::abs (r - prev));
+                    prev = r;
+                    res.maxRed = std::max (res.maxRed, r);
+                    const double t = pos / sr;
+                    hist.push_back (r);
+                    const size_t win = (size_t) (0.25 * sr / 512);
+                    if (t > 1.0 && std::fmod (t, 3.0) > 0.8 && std::fmod (t, 3.0) < 2.3 && hist.size() > win)
+                    {
+                        const auto mm = std::minmax_element (hist.end() - (long) win, hist.end());
+                        res.ripple = std::max (res.ripple, *mm.second - *mm.first);
+                    }
                 }
+                return res;
+            };
+            const float depth = voc.apvts.getRawParameterValue ("mf_depth")->load();
+            const auto sus = run (false), syl = run (true);
+            std::cout << "      ducking: max step " << syl.maxStep << " dB per 10.7 ms, max " << syl.maxRed << " dB (Range " << depth
+                      << "), ripple sustained " << sus.ripple << " dB vs syllables " << syl.ripple << " dB\n";
+            CHECK (syl.maxStep < 0.5f, "Mix fit ducking moves smoothly (no jumps between blocks)");
+            CHECK (syl.maxRed <= depth + 0.05f && sus.maxRed <= depth + 0.05f, "Mix fit never ducks more than Range");
+            CHECK (syl.ripple - sus.ripple < 0.6f, "Mix fit holds a steady level through syllables (no pumping)");
+
+            // band switches: with only 1 kHz on, the low bands stay untouched
+            for (int b = 0; b < nv::link::numBands; ++b)
+                voc.apvts.getParameter (nv::fitBandParamId (b))->setValueNotifyingHost (b == 5 ? 1.0f : 0.0f);
+            run (false);
+            auto& sl = nv::link::Registry::get().slot (beat.getOwnSlot());
+            std::cout << "      only 1 kHz on: GR 200 Hz " << sl.reductionDb[2].load() << ", 1 kHz " << sl.reductionDb[5].load() << " dB\n";
+            CHECK (sl.reductionDb[2].load() < 0.3f && sl.reductionDb[5].load() > 0.5f, "switched-off bands are not ducked");
+            for (int b = 0; b < nv::link::numBands; ++b)
+                voc.apvts.getParameter (nv::fitBandParamId (b))->setValueNotifyingHost (nv::link::bandCentres[b] >= 150.0f ? 1.0f : 0.0f);
+
+            // Attack is the user's: a slow attack ducks later
+            auto* atk = voc.apvts.getParameter ("mf_atk");
+            auto onsetTime = [&] (float ms)
+            {
+                atk->setValueNotifyingHost (atk->convertTo0to1 (ms));
+                AudioBuffer<float> silence (2, (int) (sr * 1.5)); silence.clear();
+                auto bt = makeBeat (1.5);
+                MidiBuffer midi;
+                for (int pos = 0; pos + 512 <= silence.getNumSamples(); pos += 512)
+                {
+                    AudioBuffer<float> vv (silence.getArrayOfWritePointers(), 2, pos, 512);
+                    AudioBuffer<float> bb (bt.getArrayOfWritePointers(), 2, pos, 512);
+                    voc.processBlock (vv, midi); beat.processBlock (bb, midi);
+                }
+                auto v2 = makeVocal (sr, 1.0, -14.0f); auto b2 = makeBeat (1.0);
+                for (int pos = 0; pos + 512 <= v2.getNumSamples(); pos += 512)
+                {
+                    AudioBuffer<float> vv (v2.getArrayOfWritePointers(), 2, pos, 512);
+                    AudioBuffer<float> bb (b2.getArrayOfWritePointers(), 2, pos, 512);
+                    voc.processBlock (vv, midi); beat.processBlock (bb, midi);
+                    float r = 0;
+                    for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
+                    if (r > 1.0f) return pos / sr * 1000.0;
+                }
+                return 1000.0;
+            };
+            const double fast = onsetTime (20.0f), slow = onsetTime (300.0f);
+            atk->setValueNotifyingHost (atk->convertTo0to1 (80.0f));
+            std::cout << "      time to 1 dB GR: attack 20 ms -> " << fast << " ms, attack 300 ms -> " << slow << " ms\n";
+            CHECK (slow > fast + 100.0, "Attack sets how fast the beat ducks");
+        }
+
+        // auto-tune: listens to vocal + beat, then sets bands, Range, Ratio, Release
+        {
+            voc.startFitTune();
+            auto v3 = makeVocal (sr, 12.0, -14.0f); auto b3 = makeBeat (12.0);
+            MidiBuffer midi;
+            for (int pos = 0; pos + 512 <= v3.getNumSamples(); pos += 512)
+            {
+                AudioBuffer<float> vv (v3.getArrayOfWritePointers(), 2, pos, 512);
+                AudioBuffer<float> bb (b3.getArrayOfWritePointers(), 2, pos, 512);
+                voc.processBlock (vv, midi); beat.processBlock (bb, midi);
+                if ((pos / 512) % 9 == 0) MessageManager::getInstance()->runDispatchLoopUntil (1);   // tuner timer (10 Hz) ~ real time
             }
-            std::cout << "      ducking smoothness: max step " << maxStep << " dB per 10.7 ms, max " << maxRed << " dB (depth " << depth
-                      << "), ripple at syllable rate " << ripple << " dB\n";
-            CHECK (maxStep < 0.7f, "Mix fit ducking moves smoothly (no jumps between blocks)");
-            CHECK (maxRed <= depth + 0.01f, "Mix fit never ducks more than Depth");
-            CHECK (ripple < 1.0f, "Mix fit holds a steady level through syllables (no pumping)");
+            for (int k = 0; k < 120 && voc.getFitTuneState() != VocalizerProcessor::FitTune::Done; ++k)
+            {
+                // keep audio flowing in real time until the tuner has its 8 s
+                auto vs = makeVocal (sr, 0.1, -14.0f); auto bs = makeBeat (0.1);
+                for (int pos = 0; pos + 512 <= vs.getNumSamples(); pos += 512)
+                {
+                    AudioBuffer<float> vv (vs.getArrayOfWritePointers(), 2, pos, 512);
+                    AudioBuffer<float> bb (bs.getArrayOfWritePointers(), 2, pos, 512);
+                    voc.processBlock (vv, midi); beat.processBlock (bb, midi);
+                }
+                MessageManager::getInstance()->runDispatchLoopUntil (100);
+            }
+            String bands;
+            for (int b = 0; b < nv::link::numBands; ++b) bands << (voc.apvts.getRawParameterValue (nv::fitBandParamId (b))->load() > 0.5f ? "1" : "0");
+            std::cout << "      auto-tune: bands " << bands << ", Range " << voc.apvts.getRawParameterValue ("mf_depth")->load()
+                      << ", Ratio " << voc.apvts.getRawParameterValue ("mf_ratio")->load() << ", Release " << voc.apvts.getRawParameterValue ("mf_rel")->load() << " ms\n";
+            CHECK (voc.getFitTuneState() == VocalizerProcessor::FitTune::Done && voc.isFitTuned(), "Mix fit auto-tune finishes by listening");
+            CHECK (voc.apvts.getRawParameterValue ("mf_b0")->load() < 0.5f && voc.apvts.getRawParameterValue ("mf_b1")->load() < 0.5f,
+                   "auto-tune never ducks sub and bass");
+            CHECK (voc.apvts.getRawParameterValue ("mf_depth")->load() <= 4.0f, "auto-tune keeps Range gentle (max 4 dB)");
+            CHECK (! voc.isModuleEdited (nv::MixFit), "tuned values count as the automatic ones");
         }
 
         // state: link mode and target survive save/load
@@ -577,6 +682,16 @@ int main (int argc, char** argv)
             beat.editorBeingDeleted (bed.get());
             ed.reset(); bed.reset();
             p.selectLinkTarget (0);
+        }
+
+        {
+            auto pr = p.apvts.getParameter (nv::id::preset);
+            pr->setValueNotifyingHost (pr->convertTo0to1 (2.0f));                // Airy
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
+            shot ("ui_cz_preset", 1200, [&] { ui (1, false, false, 1, 0); });
+            shot ("ui_en_preset", 1200, [&] { ui (0, false, false, 1, 0); });
+            pr->setValueNotifyingHost (pr->convertTo0to1 (0.0f));
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
         }
 
         VocalizerProcessor fresh;

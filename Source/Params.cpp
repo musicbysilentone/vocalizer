@@ -59,12 +59,22 @@ const std::vector<ParamDef>& paramDefs()
         { "sw_double",    "Doubler",       "Doubler",             0.f,   1.f,   0.12f,  0.f,    U::Percent, Stereo, true,  false },
         { "sw_mono",      "Mono below",    "Mono below",            20.f,  300.f, 120.f,  100.f,   U::Hz,      Stereo, false, false },
 
-        { "mf_depth",     "Depth",         "Depth",                0.f,  12.f,   4.f,    0.f,    U::Reduction, MixFit, true, true  },
-        { "mf_speed",     "Speed",         "Speed",                0.f,   1.f,   0.5f,   0.f,    U::Percent, MixFit, true,  false },
+        { "mf_depth",     "Range",         "Range",                0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, true, true  },
+        { "mf_thr",       "Threshold",     "Threshold",          -30.f,   6.f,  -4.f,    0.f,    U::dB,      MixFit, true,  false },
+        { "mf_ratio",     "Ratio",         "Ratio",                1.f,  10.f,   2.f,    3.f,    U::Ratio,   MixFit, true,  false },
+        { "mf_atk",       "Attack",        "Attack",               5.f, 500.f,  80.f,   60.f,    U::ms,      MixFit, true,  false },
+        { "mf_rel",       "Release",       "Release",             30.f, 3000.f, 400.f, 400.f,    U::ms,      MixFit, true,  false },
         { "mf_mode",      "Mode",          "Mode",                 0.f,   1.f,   1.f,    0.f,    U::FitMode, MixFit, false, false },
-        { "mf_lo",        "Focus low",     "Focus low",          100.f, 2000.f, 300.f,  600.f,   U::Hz,      MixFit, false, false },
-        { "mf_hi",        "Focus high",    "Focus high",        1000.f, 12000.f, 5000.f, 4000.f, U::Hz,      MixFit, false, false },
-        { "mf_sens",      "Sensitivity",   "Sensitivity",          0.f,   1.f,   0.5f,   0.f,    U::Percent, MixFit, false, false },
+        { "mf_b0",        "Band 50 Hz",    "Band 50 Hz",           0.f,   1.f,   0.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b1",        "Band 100 Hz",   "Band 100 Hz",          0.f,   1.f,   0.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b2",        "Band 200 Hz",   "Band 200 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b3",        "Band 350 Hz",   "Band 350 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b4",        "Band 600 Hz",   "Band 600 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b5",        "Band 1 kHz",    "Band 1 kHz",           0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b6",        "Band 1.7 kHz",  "Band 1.7 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b7",        "Band 2.8 kHz",  "Band 2.8 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b8",        "Band 4.6 kHz",  "Band 4.6 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_b9",        "Band 8 kHz",    "Band 8 kHz",           0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
     };
     return defs;
 }
@@ -115,6 +125,7 @@ juce::String formatValue (const ParamDef& d, float v)
         case U::Hz:
             return v >= 1000.f ? juce::String (v / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
         case U::ms:      return v < 9.95f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms";
+        case U::OnOff:   return v > 0.5f ? "On" : "Off";
         case U::Q:       return "Q " + juce::String (v, v < 9.95f ? 2 : 1);
         case U::Percent: return juce::String (juce::roundToInt (v * 100.f)) + " %";
         case U::Ratio:   return juce::String (v, 1) + ":1";
@@ -127,7 +138,7 @@ juce::String formatValue (const ParamDef& d, float v)
 juce::NormalisableRange<float> rangeOf (const ParamDef& d)
 {
     juce::NormalisableRange<float> range (d.min, d.max);
-    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode)
+    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode || d.unit == Unit::OnOff)
         range.interval = 1.0f;
     if (d.centre > d.min && d.centre < d.max && d.unit != Unit::dB)
         range.setSkewForCentre (d.centre);
@@ -148,6 +159,41 @@ float fxToNorm (const ParamDef& d, float value)
     auto r = rangeOf (d);
     r.interval = 0;
     return r.convertTo0to1 (juce::jlimit (d.min, d.max, value));
+}
+
+juce::String fitBandParamId (int band) { return "mf_b" + juce::String (band); }
+
+const PresetInfo& presetInfo (int index)
+{
+    static const PresetInfo presets[numPresets] = {
+        { "None (style only)", "\xc5\xbd\xc3\xa1" "dn\xc3\xbd (jen styl)",
+          "No preset: the analysis and the Style decide.", "Bez presetu: rozhoduje anal\xc3\xbdza a Styl." },
+        { "Warm vocal", "Warm vocal",
+          "Goal: thick, soft and close. Body kept, highs rounded off, tube warmth, dark short room.",
+          "C\xc3\xadl: hutn\xc3\xbd, m\xc4\x9bkk\xc3\xbd a bl\xc3\xadzko. T\xc4\x9blo z\xc5\xafst\xc3\xa1v\xc3\xa1, v\xc3\xbd\xc5\xa1ky zakulacen\xc3\xa9, tube teplo, tmav\xc3\xbd kr\xc3\xa1tk\xc3\xbd prostor." },
+        { "Airy vocal", "Airy vocal",
+          "Goal: open and breathy. Silky top end, tight low end, sibilance under control, light bright space.",
+          "C\xc3\xadl: otev\xc5\x99" "en\xc3\xbd a vzdu\xc5\xa1n\xc3\xbd. Hedv\xc3\xa1" "bn\xc3\xa9 v\xc3\xbd\xc5\xa1ky, \xc4\x8dist\xc3\xbd spodek, sykavky pod kontrolou, lehk\xc3\xbd sv\xc4\x9btl\xc3\xbd prostor." },
+        { "Dreamy vocal", "Dreamy vocal",
+          "Goal: floating and wide. Long soft reverb, dotted echoes, wide doubler, softened edges.",
+          "C\xc3\xadl: vzn\xc3\xa1\xc5\xa1" "ej\xc3\xad" "c\xc3\xad a \xc5\xa1irok\xc3\xbd. Dlouh\xc3\xbd m\xc4\x9bkk\xc3\xbd reverb, te\xc4\x8dkovan\xc3\xa9 ozv\xc4\x9bny, \xc5\xa1irok\xc3\xbd doubler, zjemn\xc4\x9bn\xc3\xa9 hrany." },
+        { "Upfront vocal", "Upfront vocal",
+          "Goal: in your face. Dense compression, forward presence, a bit of grit, almost dry.",
+          "C\xc3\xadl: p\xc5\x99\xc3\xadmo v obli\xc4\x8d" "eji. Hust\xc3\xa1 komprese, v\xc3\xbdrazn\xc3\xa1 presence, trochu \xc5\xa1pinky, skoro such\xc3\xbd." },
+        { "Intimate vocal", "Intimate vocal",
+          "Goal: close and personal, like a whisper in the ear. Natural tone, very little space.",
+          "C\xc3\xadl: bl\xc3\xadzk\xc3\xbd a osobn\xc3\xad, jako \xc5\xa1" "epot do ucha. P\xc5\x99irozen\xc3\xbd t\xc3\xb3n, minimum prostoru." },
+        { "Big pop vocal", "Big pop vocal",
+          "Goal: polished radio pop. Bright, wide, glued, with a doubler and a shiny reverb.",
+          "C\xc3\xadl: vyle\xc5\xa1t\xc4\x9bn\xc3\xbd r\xc3\xa1" "diov\xc3\xbd pop. Jasn\xc3\xbd, \xc5\xa1irok\xc3\xbd, slepen\xc3\xbd, s doublerem a leskl\xc3\xbdm reverbem." },
+        { "Dark & moody", "Dark & moody",
+          "Goal: dark and emotional. Rolled-off highs, warm saturation, long dark reverb and echoes.",
+          "C\xc3\xadl: tmav\xc3\xbd a emotivn\xc3\xad. Ztlumen\xc3\xa9 v\xc3\xbd\xc5\xa1ky, tepl\xc3\xa1 saturace, dlouh\xc3\xbd tmav\xc3\xbd reverb a ozv\xc4\x9bny." },
+        { "Radio / Lo-fi", "Radio / Lo-fi",
+          "Goal: old radio or phone. Narrow band, mids pushed, overdrive, small dark room.",
+          "C\xc3\xadl: star\xc3\xa9 r\xc3\xa1" "dio nebo telefon. \xc3\x9azk\xc3\xa9 p\xc3\xa1smo, vyta\xc5\xbe" "en\xc3\xa9 st\xc5\x99" "edy, overdrive, mal\xc3\xbd tmav\xc3\xbd prostor." },
+    };
+    return presets[juce::jlimit (0, numPresets - 1, index)];
 }
 
 juce::String slotParamId (int slot, int index) { return "x" + juce::String (slot + 1) + "_p" + juce::String (index); }
@@ -265,6 +311,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout (std::array<std
                                                        NormalisableRange<float> (-12.f, 12.f), 0.f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return formatValue (outDef, v); })));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { id::bypass, 1 }, "Bypass", false));
+    {
+        StringArray names;
+        for (int i = 0; i < numPresets; ++i) names.add (presetInfo (i).en);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id::preset, 1 }, "Preset", names, 0));
+    }
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id::style, 1 }, "Style",
                                                         StringArray { "Pop", "R&B", "Hip-hop", "Rock", "Acoustic" }, 0));
     return layout;
@@ -302,7 +353,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Lead vocals sound best centered with a little width. Backing vocals can go wide." },
         { "Mix fit", "Makes room in the beat.",
           "Turns the beat down only where and when it clashes with your voice, so the vocal sits in the mix without being louder. Put VOCALIZER on the beat track and switch it to Link, then pick it under Source.",
-          "Frequency: only the clashing frequencies duck. Sidechain: the whole beat ducks. Vocal lost behind the instruments? Raise Depth." },
+          "Works like a multiband compressor on the beat, driven by your voice. Range = most it may duck, Threshold + Ratio = how much for how loud the singing, Attack/Release = how fast. Click a band to switch it off (bass and sub are off by default). Auto-tune listens to vocal + beat and sets it all for you." },
     };
     static const ModuleText cz[] = {
         { "Input", "Správná úroveň, žádný šum.",
@@ -331,7 +382,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Hlavní vokál zní nejlépe uprostřed s trochou šířky. Doprovodné vokály můžou jít do široka." },
         { "Mix fit", "Udělá místo v beatu.",
           "Ztlumí beat jen tam a jen tehdy, kdy se tluče s hlasem, takže vokál sedne do mixu, aniž by musel být hlasitější. Dejte VOCALIZER na stopu s beatem, přepněte ho na Link a pak ho tady vyberte v Source.",
-          "Frequency: uhnou jen kolidující frekvence. Sidechain: uhne celý beat. Ztrácí se vokál za nástroji? Zvyšte Depth." },
+          "Funguje jako multibandový kompresor na beatu, který řídí váš hlas. Range = nejvíc, o kolik smí uhnout, Threshold + Ratio = o kolik při jak hlasitém zpěvu, Attack/Release = jak rychle. Kliknutím na pásmo ho vypnete (bas a sub jsou vypnuté). Auto-ladění poslechne vokál i beat a nastaví všechno samo." },
     };
     return lang == Lang::CZ ? cz[module] : en[module];
 }
@@ -444,6 +495,17 @@ juce::String tr (const char* key, Lang lang)
                       "Ztiší všechno pod prahem: šum, hučení, zvuk místnosti, přeslech ze sluchátek. Range určuje, o kolik ztiší (30 dB zní přirozeně, 80 dB je ticho). Gain nastaví úroveň na vstupu." },
         { "gateTip", "Raise Threshold until the noise in the pauses disappears. Words getting cut off? Lower it or lengthen Release.",
                      "Zvyšujte Threshold, dokud šum v pauzách nezmizí. Usekává konce slov? Snižte ho nebo prodlužte Release." },
+        { "preset", "Preset", "Preset" },
+        { "presetTip", "A goal for the sound. Fits your voice using the analysis; overwrites the modules (not the added effects).",
+                       "C\xc3\xadl zvuku. P\xc5\x99izp\xc5\xafsob\xc3\xad se va\xc5\xa1" "emu hlasu podle anal\xc3\xbdzy; p\xc5\x99" "ep\xc3\xad\xc5\xa1" "e moduly (ne p\xc5\x99idan\xc3\xa9 efekty)." },
+        { "fitAuto", "Auto-tune", "Auto-lad\xc4\x9bn\xc3\xad" },
+        { "fitAutoTip", "Listens to the vocal and the beat while the song plays (about 8 s) and sets bands, Range, Ratio, Threshold, Attack and Release.",
+                        "Poslouch\xc3\xa1 vok\xc3\xa1l a beat, zat\xc3\xadmco hraje p\xc3\xadsni\xc4\x8dka (asi 8 s), a nastav\xc3\xad p\xc3\xa1sma, Range, Ratio, Threshold, Attack a Release." },
+        { "fitListening", "Listening", "Poslouch\xc3\xa1m" },
+        { "fitWaitPlay", "Play the song (vocal + beat)", "Pus\xc5\xa5te p\xc3\xadsni\xc4\x8dku (vok\xc3\xa1l + beat)" },
+        { "fitTuned", "Tuned automatically", "Nalad\xc4\x9bno automaticky" },
+        { "fitBandClick", "Click a band to switch it on/off", "Kliknut\xc3\xadm na p\xc3\xa1smo ho zapnete/vypnete" },
+        { "bandOff", "OFF", "VYP" },
         { "qHint", "Alt/Option + drag = Q", "Alt/Option + tažení = Q" },
         { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
     };

@@ -1,4 +1,4 @@
-# VOCALIZER 1.3 – Uživatelská příručka
+# VOCALIZER 1.4 – Uživatelská příručka
 
 VOCALIZER je VST3 plugin pro zpracování vokálů. Poslechne si 30 sekund samotného zpěvu,
 změří hlas a podle zvoleného stylu (Pop, R&B, Hip-hop, Rock, Acoustic) sám nastaví celý řetězec:
@@ -17,7 +17,7 @@ navíc udělá vokálu místo v beatu. Všechno pak můžete doladit – jednodu
 5. [Ovládání a obrazovka](#5-ovládání-a-obrazovka)
 6. [Moduly a parametry](#6-moduly-a-parametry)
 7. [Mix fit – místo pro vokál v beatu](#7-mix-fit--místo-pro-vokál-v-beatu)
-8. [Auto mix: Style, Auto amount a Character](#8-auto-mix-style-auto-amount-a-character)
+8. [Auto mix: Preset, Style, Auto amount a Character](#8-auto-mix-preset-style-auto-amount-a-character)
 9. [Měření: dBFS a LUFS](#9-měření-dbfs-a-lufs)
 10. [Tipy pro práci](#10-tipy-pro-práci)
 11. [Řešení problémů](#11-řešení-problémů)
@@ -91,7 +91,7 @@ Kontrola potřebuje připojení k internetu; bez něj se tlačítko jen neobjev�
 3. Dejte stopu na **solo** a spusťte přehrávání. Plugin poslouchá a ukazuje průběh 00:00 / 00:30.
 4. Po 30 sekundách zpěvu se vše nastaví samo a otevře se hlavní okno.
 5. Chcete vokálu udělat místo v beatu? Viz [Mix fit](#7-mix-fit--místo-pro-vokál-v-beatu).
-6. Dolaďte: **Auto amount**, **Character**, nebo klikněte na modul a upravte ho.
+6. Dolaďte: vyberte **Preset** (třeba Warm, Airy, Dreamy), **Auto amount**, **Character**, nebo klikněte na modul a upravte ho.
 
 > Nevíte, co modul dělá? Klikněte na **Nápověda / Help** vpravo nahoře.
 
@@ -301,11 +301,12 @@ Viz kapitola 7.
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
 | Mode | Sidechain / Frequency | Frequency | přepínač | **Frequency** – uhnou jen kolidující frekvence. **Sidechain** – uhne celý beat. |
-| Depth | 0–12 dB | 4 dB | S, D | Maximální ztlumení beatu. |
-| Speed | 0–100 % | 50 % | S | Jak rychle beat uhne a vrátí se: pomalé (náběh 180 ms, návrat 900 ms) až rychlé (50 / 300 ms). |
-| Focus low | 100–2000 Hz | 300 Hz | A | Spodní hranice pásma, ve kterém se uhýbá. |
-| Focus high | 1–12 kHz | 5 kHz | A | Horní hranice pásma. |
-| Sensitivity | 0–100 % | 50 % | A | Jak tichý zpěv už spustí uhýbání. |
+| Range | 0–12 dB | 3 dB | knob, D | Nejvíc, o kolik smí beat v jednom pásmu uhnout. Víc to nikdy neudělá. |
+| Threshold | −30 až +6 dB | −4 dB | knob | Od jak hlasitého zpěvu se uhýbá. 0 dB = běžná hlasitost vašeho vokálu v daném pásmu (plugin si ji průběžně měří), −4 dB = uhýbá už při normálním zpěvu, kladné hodnoty = jen při hlasitých místech. |
+| Ratio | 1–10 : 1 | 2 : 1 | knob | O kolik uhne na každý dB zpěvu nad prahem (2 : 1 = o půl dB). |
+| Attack | 5–500 ms | 80 ms | knob | Jak rychle beat uhne, když začnete zpívat. |
+| Release | 30–3000 ms | 400 ms | knob | Jak rychle se beat vrátí, když přestanete. |
+| Pásma | 10 pásem, 50 Hz – 8 kHz | 50 a 100 Hz vypnuté | graf | Kliknutím na pásmo (nebo na štítek ON/VYP nad ním) ho zapnete nebo vypnete. Vypnuté pásmo se nikdy neztlumí. |
 
 ### Přidané efekty
 
@@ -349,15 +350,37 @@ Plugin na vokálu nemůže sám měnit jinou stopu, proto se Mix fit zapojuje ta
 2. V jeho okně klikněte na **Použít jako Link (stopa s beatem)**. Plugin se přepne do režimu **Link**:
    nic dalšího nezpracovává, jen uhýbá vokálu. Název Linku se převezme z názvu stopy (dá se přepsat).
 3. Ve VOCALIZERU na vokálu otevřete modul **Mix fit** a v poli **Source** vyberte tuto stopu.
-4. Pusťte přehrávání. Graf ukazuje pro 8 pásem fialově aktivitu vokálu a oranžově, o kolik dB
-   se beat v tom pásmu právě ztlumil. Okno Linku ukazuje totéž na straně beatu.
+4. Pusťte přehrávání. Plugin si Mix fit **sám naladí** (viz níže). Graf ukazuje pro 10 pásem
+   fialově aktivitu vokálu a oranžově **GR** – o kolik dB se beat v tom pásmu právě ztlumil
+   (číslo dole v pásmu, tenká čára = Range). Nahoře je **GR max** přes všechna pásma.
 
-**Plynulost:** beat uhýbá pomalu a měkce, bez skoků. Plugin sleduje hlasitost vokálu v delším okně,
-krátké mezery mezi slabikami „podrží“, každé pásmo zjemní se sousedními (žádný ostrý zářez v jednom
-bodě) a změna hlasitosti beatu prochází dvěma vyhlazovacími stupni s omezením rychlosti
-(max. ~25–60 dB/s nahoru, ~10–25 dB/s zpět podle Speed). Beat nikdy neuhne víc než **Depth**.
+### Jak ducking funguje
 
-Všechna nastavení Mix fit (Mode, Depth, Speed, Focus, Sensitivity) jsou v pluginu **na vokálu**
+Mix fit je **multibandový kompresor na beatu, který řídí váš hlas**. V každém zapnutém pásmu
+porovná hlasitost vokálu s **Threshold**; co je nad prahem, ztlumí beat podle **Ratio** – rychlostí
+danou **Attack** a **Release** – a nikdy víc než **Range**.
+
+- Sousední pásma se překrývají; plugin to dopočítává, takže ztlumení v grafu je opravdu to, co
+  beat dostane (3 dB v několika pásmech vedle sebe dá 3 dB, ne 6).
+- Krátké mezery mezi slabikami se „podrží“ a změna jde přes dva vyhlazovací stupně, takže beat
+  nepumpuje.
+- **Bas a sub** (50 a 100 Hz) jsou ve výchozím stavu **vypnuté** – kopák a basa drží groove.
+- Chcete ducking jemnější? Snižte **Range** nebo **Ratio**, nebo prodlužte **Attack**.
+
+### Auto-ladění
+
+Když poprvé vyberete v **Source** stopu s beatem, plugin začne sám poslouchat (tlačítko ukazuje
+**Poslouchám… %**). Stačí pustit písničku – potřebuje asi **8 s**, kdy hraje vokál i beat zároveň.
+Pak nastaví:
+
+- **pásma**: zapne ta, kde vokál opravdu zní a beat ho překrývá (bas a sub nikdy),
+- **Range** a **Ratio** podle toho, jak moc beat vokál zakrývá (jemně – Range max. 4 dB),
+- **Release** podle tempa (asi půl doby), **Attack** 80 ms, **Threshold** −4 dB.
+
+Výsledek se ukáže jako „✓ Naladěno automaticky“ a stane se novým automatickým nastavením
+(**Vrátit na auto** se k němu vrací). Znovu naladit můžete kdykoli tlačítkem **Auto-ladění**.
+
+Všechna nastavení Mix fit (Mode, Range, Threshold, Ratio, Attack, Release, pásma) jsou v pluginu **na vokálu**
 a jdou automatizovat. Link zpět na normální VOCALIZER přepnete tlačítkem **Přepnout zpět na vokál**.
 
 > **Důležité:** Mix fit funguje, když obě stopy běží ve **stejném procesu DAW**. To je výchozí
@@ -365,7 +388,28 @@ a jdou automatizovat. Link zpět na normální VOCALIZER přepnete tlačítkem *
 > nebo „Make bridged“, Bitwig v režimu sandbox *Individually*), Link se v seznamu Source neobjeví –
 > vypněte u obou VOCALIZERŮ oddělené spouštění (v Bitwigu zvolte *Together* nebo *Within Bitwig*).
 
-## 8. Auto mix: Style, Auto amount a Character
+## 8. Auto mix: Preset, Style, Auto amount a Character
+
+### Preset
+
+Preset je **cíl zvuku**. Vyberete ho v pravém panelu nad Stylem a pod polem se ukáže, k čemu míří.
+Preset se přizpůsobí vašemu hlasu: EQ úpravy přičte ke korekcím z analýzy, ostatní (saturaci,
+delay, reverb, stereo) nastaví na hodnoty presetu. Výběr presetu **přepíše moduly i ruční úpravy**
+(přidané efekty ani Mix fit nemění). Character se přičítá i k presetu.
+
+| Preset | Cíl |
+|---|---|
+| **Žádný (jen styl)** | Bez presetu – rozhoduje analýza a Styl. |
+| **Warm vocal** | Hutný, měkký a blízko. Tělo zůstává, výšky zakulacené, tube teplo, tmavý krátký prostor. |
+| **Airy vocal** | Otevřený a vzdušný. Hedvábné výšky, čistý spodek, sykavky pod kontrolou, lehký světlý prostor. |
+| **Dreamy vocal** | Vznášející se a široký. Dlouhý měkký reverb, tečkované ozvěny (1/4 D), široký doubler. |
+| **Upfront vocal** | Přímo v obličeji. Hustá komprese, výrazná presence, Overdrive, skoro suchý. |
+| **Intimate vocal** | Blízký a osobní, jako šepot do ucha. Přirozený tón, minimum prostoru. |
+| **Big pop vocal** | Vyleštěný rádiový pop. Jasný, široký, slepený, s doublerem a lesklým reverbem. |
+| **Dark & moody** | Tmavý a emotivní. Ztlumené výšky, teplá saturace, dlouhý tmavý reverb a ozvěny. |
+| **Radio / Lo-fi** | Staré rádio nebo telefon. Úzké pásmo, vytažené středy, Overdrive, malý tmavý prostor. |
+
+![Preset](images/preset-cs.png)
 
 ### Style (Styl)
 
@@ -423,9 +467,10 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 | DAW plugin nevidí | Zkontrolujte složku VST3 a spusťte nové prohledání pluginů. |
 | Analýza stojí na „Čekám na zvuk“ | Spusťte přehrávání; stopa musí mít signál nad −80 dBFS. |
 | Link není v seznamu Source | Obě instance musí běžet ve stejném procesu DAW (kap. 7). Link musí být zapnutý (okno „VOCALIZER Link“). |
-| Mix fit „pumpuje“ | Snižte **Speed** (pomalejší, měkčí uhýbání) nebo **Depth**. |
+| Mix fit „pumpuje“ nebo tlumí moc | Snižte **Range** nebo **Ratio**, prodlužte **Attack**/**Release**, nebo klikněte na **Auto-ladění**. |
+| Mix fit tlumí basy | Vypněte pásma 50 a 100 Hz (klik na pásmo v grafu). |
 | Nevejdou se dlaždice | Pod dlaždicemi je posuvník; řadu jde posouvat i kolečkem myši. |
-| Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Depth > 0, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
+| Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Range > 0, zapnutá pásma, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
 | Usekává začátky/konce slov | Snižte **Gate** nebo prodlužte **Gate release**. |
 | Vokál je přimáčknutý | Snižte **Amount** kompresoru nebo **Auto amount**. |
 
@@ -434,12 +479,13 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 - VST3, 64bit; Mac univerzální (arm64 + x86_64), Windows x64.
 - Vstup mono nebo stereo, výstup stereo.
 - Latence: několik vzorků (převzorkování saturace), v režimu Link 0. DAW ji kompenzuje.
-- Mix fit: 8 pásem (180 Hz – 7,5 kHz), dynamický EQ na beatu (překrývající se pásma, Q 1),
-  vyhlazení: držení 120–250 ms, dvoustupňový attack/release, omezení rychlosti změny; data z vokálu
-  se předávají každý blok (zpoždění max. jeden blok zvukové karty).
+- Mix fit: 10 pásem (50 Hz – 8 kHz), dynamický EQ na beatu (zvony Q 1,2; zisky se dopočítávají
+  přes matici překryvu, aby výsledné ztlumení odpovídalo GR); kompresorová křivka s měkkým kolenem
+  6 dB na aktivitě vokálu vůči jeho průběžně měřené běžné úrovni; držení až 250 ms, dvoustupňový
+  attack/release s omezením rychlosti; data z vokálu se předávají každý blok.
 - Přidané efekty: až 8 slotů; saturace v nich používá anti-aliasing (ADAA) bez převzorkování,
   takže latence pluginu se jejich přidáním nemění.
-- Stav (parametry, analýza, styl, jazyk, jednotky, pořadí řetězce, přidané efekty, režim Link a výběr Source) se ukládá s projektem.
+- Stav (parametry, analýza, preset, styl, výsledek auto-ladění Mix fit, jazyk, jednotky, pořadí řetězce, přidané efekty, režim Link a výběr Source) se ukládá s projektem.
 - Postaveno na frameworku JUCE 8.
 
 ### Plánováno

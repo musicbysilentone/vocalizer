@@ -16,8 +16,8 @@
 namespace nv::link
 {
 inline constexpr int maxSlots = 32;
-inline constexpr int numBands = 8;
-inline constexpr float bandCentres[numBands] = { 180.f, 350.f, 650.f, 1100.f, 1800.f, 2900.f, 4600.f, 7500.f };
+inline constexpr int numBands = 10;
+inline constexpr float bandCentres[numBands] = { 50.f, 100.f, 200.f, 350.f, 600.f, 1000.f, 1700.f, 2800.f, 4600.f, 8000.f };
 
 struct Slot
 {
@@ -27,11 +27,13 @@ struct Slot
 
     // written by the vocal instance (audio thread)
     std::atomic<double> vocalStamp { 0 }; // Time::getMillisecondCounterHiRes() of the last update
-    std::array<std::atomic<float>, numBands> vocalBandDb {};
+    std::array<std::atomic<float>, numBands> vocalBandDb {};   // level per band (dBFS)
+    std::array<std::atomic<float>, numBands> vocalActDb {};    // level relative to the vocal's normal level in that band
     std::atomic<float> vocalLevelDb { -100.f };
     std::atomic<int> enabled { 0 };
     std::atomic<int> mode { 1 };          // 0 sidechain, 1 frequency
-    std::atomic<float> depth { 4.f }, speed { 0.5f }, lo { 300.f }, hi { 5000.f }, sens { 0.5f };
+    std::atomic<float> depth { 3.f }, thr { -4.f }, ratio { 2.f }, atk { 40.f }, rel { 400.f };
+    std::atomic<int> bandMask { 0x3fc };  // bit per band: duck this band
 
     // written by the Link instance (audio thread), shown in the vocal's UI
     std::array<std::atomic<float>, numBands> reductionDb {};
