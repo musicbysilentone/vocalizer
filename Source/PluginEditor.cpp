@@ -7,8 +7,82 @@ using namespace nv::ui;
 using SliderAtt = AudioProcessorValueTreeState::SliderAttachment;
 using ButtonAtt = AudioProcessorValueTreeState::ButtonAttachment;
 
+#ifndef VOCALIZER_VERSION
+ #define VOCALIZER_VERSION "0.0.0"
+#endif
+#ifndef VOCALIZER_UPDATE_REPO
+ #define VOCALIZER_UPDATE_REPO "musicbysilentone/vocalizer"
+#endif
+
 namespace nv::ui
 {
+// ------------------------------------------------------------------------------------------------
+// Update check (same as GUNMAN): once per DAW session, ask GitHub for the latest release.
+// If it is newer, the editor shows an UPDATE button that downloads the zip for this OS.
+// ------------------------------------------------------------------------------------------------
+struct UpdateInfo { String version, pageUrl, assetUrl, assetName; };
+
+static bool isNewerVersion (const String& remote, const String& local)
+{
+    StringArray a, b;
+    a.addTokens (remote.trimCharactersAtStart ("vV"), ".", "");
+    b.addTokens (local, ".", "");
+    for (int i = 0; i < 3; ++i)
+    {
+        const int x = a[i].getIntValue(), y = b[i].getIntValue();
+        if (x != y) return x > y;
+    }
+    return false;
+}
+
+static UpdateInfo& sessionUpdate() { static UpdateInfo info; return info; }   // shared by all instances
+static std::atomic<int>& updateCheckState() { static std::atomic<int> st { 0 }; return st; } // 0 not yet, 1 running, 2 done
+
+static void checkForUpdateOnce()
+{
+   #ifdef VOCALIZER_NO_UPDATE_CHECK
+    // offline tests: no network; VOCALIZER_FAKE_UPDATE=<version> simulates a newer release
+    if (auto fake = SystemStats::getEnvironmentVariable ("VOCALIZER_FAKE_UPDATE", {}); fake.isNotEmpty())
+    {
+        sessionUpdate() = { fake, "https://github.com/" VOCALIZER_UPDATE_REPO "/releases", {}, {} };
+        updateCheckState() = 2;
+    }
+    return;
+   #endif
+    int expected = 0;
+    if (! updateCheckState().compare_exchange_strong (expected, 1)) return;
+    Thread::launch ([]
+    {
+        URL url ("https://api.github.com/repos/" VOCALIZER_UPDATE_REPO "/releases/latest");
+        auto stream = url.createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
+                                                 .withConnectionTimeoutMs (6000)
+                                                 .withExtraHeaders ("Accept: application/vnd.github+json\r\nUser-Agent: VOCALIZER"));
+        UpdateInfo info;
+        if (stream != nullptr)
+        {
+            auto json = JSON::parse (stream->readEntireStreamAsString());
+            const auto tag = json["tag_name"].toString();
+            if (tag.isNotEmpty() && isNewerVersion (tag, VOCALIZER_VERSION))
+            {
+                info = { tag.trimCharactersAtStart ("vV"), json["html_url"].toString(), {}, {} };
+               #if JUCE_MAC
+                const String want ("macOS");
+               #else
+                const String want ("Windows");
+               #endif
+                if (auto* assets = json["assets"].getArray())
+                    for (auto& asset : *assets)
+                        if (asset["name"].toString().contains (want))
+                        {
+                            info.assetUrl = asset["browser_download_url"].toString();
+                            info.assetName = asset["name"].toString();
+                        }
+            }
+        }
+        MessageManager::callAsync ([info] { sessionUpdate() = info; updateCheckState() = 2; });
+    });
+}
+
 // ------------------------------------------------------------------------------------------------
 // helpers
 // ------------------------------------------------------------------------------------------------
@@ -1394,6 +1468,16 @@ public:
         addAndMakeVisible (bypassBtn);
         bypassAtt = std::make_unique<ButtonAtt> (p.apvts, id::bypass, bypassBtn);
 
+        updateBtn.setButtonText ("UPDATE");
+        updateBtn.setColour (TextButton::buttonColourId, col::amber);
+        updateBtn.setColour (TextButton::textColourOffId, col::bg);
+        updateBtn.getProperties().set ("style", "solid");
+        updateBtn.getProperties().set ("bold", true);
+        updateBtn.getProperties().set ("fontSize", 11.0);
+        updateBtn.onClick = [this] { offerUpdate(); };
+        addChildComponent (updateBtn);
+        checkForUpdateOnce();
+
         for (int m = 0; m < NumModules; ++m)
         {
             tiles[(size_t) m] = std::make_unique<ModuleTile> (p, m, [this] (int sel) { setUi ("selected", sel); });
@@ -1491,6 +1575,7 @@ public:
         czBtn.setBounds (segLang.reduced (3).removeFromRight (36));
         helpBtn.setBounds (1000, 11, 132, 34);
         bypassBtn.setBounds (1140, 11, 40, 34);
+        updateBtn.setBounds (226, 15, 66, 26);
 
         // one grid: 20 px margins, 10 px between tiles, 16 px between panels
         constexpr int margin = 20, gap = 10, tileY = 76, tileH = 168, sideW = 290;
@@ -1570,6 +1655,12 @@ private:
 
     void timerCallback() override
     {
+        if (! updateShown && updateCheckState().load() == 2 && sessionUpdate().version.isNotEmpty())
+        {
+            updateShown = true;
+            updateBtn.setTooltip (tr ("updateTip", p.getLang()) + ": " + sessionUpdate().version);
+            updateBtn.setVisible (true);
+        }
         inSm = std::max (p.inPeak.load(), inSm * 0.85f);
         outSm = std::max (p.outPeak.load(), outSm * 0.85f);
         inLufsSm += 0.3f * (p.inLoud.momentary.load() - inLufsSm);
@@ -1596,7 +1687,53 @@ private:
         }
     }
 
+    void offerUpdate()
+    {
+        const Lang lang = p.getLang();
+        const auto& upd = sessionUpdate();
+        auto body = tr ("updateBody", lang).replace ("%NEW%", upd.version).replace ("%OLD%", VOCALIZER_VERSION);
+        auto opts = MessageBoxOptions().withIconType (MessageBoxIconType::InfoIcon)
+                        .withTitle (tr ("updateTitle", lang) + " " + upd.version)
+                        .withMessage (body)
+                        .withButton (tr ("download", lang)).withButton (tr ("later", lang))
+                        .withAssociatedComponent (this);
+        Component::SafePointer<Content> safe (this);
+        AlertWindow::showAsync (opts, [safe] (int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            const auto info = sessionUpdate();
+            if (info.assetUrl.isEmpty()) { URL (info.pageUrl).launchInDefaultBrowser(); return; }
+            safe->updateBtn.setButtonText (tr ("downloading", safe->p.getLang()));
+            safe->updateBtn.setEnabled (false);
+            const auto target = File::getSpecialLocation (File::userHomeDirectory).getChildFile ("Downloads").getChildFile (info.assetName);
+            Thread::launch ([safe, target, info]
+            {
+                target.getParentDirectory().createDirectory();
+                bool ok = false;
+                if (auto in = URL (info.assetUrl).createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
+                                                                       .withConnectionTimeoutMs (15000)))
+                {
+                    target.deleteFile();
+                    FileOutputStream out (target);
+                    ok = out.openedOk() && out.writeFromInputStream (*in, -1) > 0;
+                }
+                MessageManager::callAsync ([safe, target, ok, info]
+                {
+                    if (safe != nullptr)
+                    {
+                        safe->updateBtn.setButtonText ("UPDATE");
+                        safe->updateBtn.setEnabled (true);
+                    }
+                    if (ok && target.existsAsFile()) target.revealToUser();
+                    else URL (info.pageUrl).launchInDefaultBrowser();
+                });
+            });
+        });
+    }
+
     VocalizerProcessor& p;
+    TextButton updateBtn;
+    bool updateShown = false;
     TextButton simpleBtn, advBtn, enBtn, czBtn, dbBtn, lufsBtn, helpBtn;
     PowerButton bypassBtn;
     std::unique_ptr<ButtonAtt> bypassAtt;

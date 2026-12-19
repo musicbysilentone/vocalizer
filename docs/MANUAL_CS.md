@@ -1,4 +1,4 @@
-# VOCALIZER 1.1 – Uživatelská příručka
+# VOCALIZER 1.2 – Uživatelská příručka
 
 VOCALIZER je VST3 plugin pro zpracování vokálů. Poslechne si 30 sekund samotného zpěvu,
 změří hlas a podle zvoleného stylu (Pop, R&B, Hip-hop, Rock, Acoustic) sám nastaví celý řetězec:
@@ -38,23 +38,44 @@ Plugin pracuje s mono i stereo stopou, výstup je vždy stereo. Vzorkovací frek
 
 ## 2. Instalace
 
-Stáhněte si zip pro svůj systém ze stránky **Releases** v repozitáři. Starší verzi stačí přepsat.
+Stáhněte si zip pro svůj systém ze stránky **Releases** v repozitáři (nebo tlačítkem **UPDATE**
+v pluginu, viz níže) a **zavřete DAW**. Zip obsahuje plugin, instalátor a tuto příručku.
 
 ### Mac
 
-1. Rozbalte `VOCALIZER-1.1.0-macOS-VST3.zip`.
-2. Složku `VOCALIZER.vst3` zkopírujte do `~/Library/Audio/Plug-Ins/VST3/`
-   (ve Finderu: Přejít → Přejít na složku… → vložte cestu).
-3. Plugin není podepsaný certifikátem Apple. Poprvé ho proto odblokujte v Terminálu:
+1. Rozbalte `VOCALIZER-1.2.0-macOS-VST3.zip`.
+2. Ve složce `VOCALIZER` klikněte **pravým tlačítkem** na `install_mac.command` → **Otevřít**
+   (poprvé to macOS chce potvrdit). Instalátor zkopíruje plugin do `~/Library/Audio/Plug-Ins/VST3/`
+   a odstraní blokování staženého souboru.
+3. Pokud by macOS plugin přesto blokoval, spusťte v Terminálu:
 
    ```
-   xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
    ```
 
 ### Windows
 
-1. Rozbalte `VOCALIZER-1.1.0-Windows-VST3.zip`.
-2. Celou složku `VOCALIZER.vst3` zkopírujte do `C:\Program Files\Common Files\VST3\`.
+1. Rozbalte `VOCALIZER-1.2.0-Windows-VST3.zip`.
+2. Ve složce `VOCALIZER` dvakrát klikněte na `Install-VOCALIZER.bat` a povolte práva správce.
+   Plugin se zkopíruje do `C:\Program Files\Common Files\VST3\`.
+
+### Ruční instalace
+
+Složku `VOCALIZER.vst3` můžete zkopírovat i ručně – Mac: `~/Library/Audio/Plug-Ins/VST3/`,
+Windows: `C:\Program Files\Common Files\VST3\`.
+
+### Aktualizace
+
+VOCALIZER při otevření okna (jednou za spuštění DAW) zkontroluje, jestli na GitHubu nevyšla
+novější verze. Pokud ano, objeví se v hlavičce žluté tlačítko **UPDATE**:
+
+1. Klikněte na **UPDATE** → **Stáhnout**. Zip pro váš systém se uloží do složky *Stažené soubory*
+   a otevře se.
+2. Zavřete DAW (plugin se nemůže přepsat, dokud je načtený).
+3. Spusťte instalátor ze zipu (viz výše) a DAW znovu otevřete. Projekty i nastavení zůstanou.
+
+Automatická kontrola funguje od verze 1.2.0 – z verze 1.1 a starší aktualizujte jednou ručně.
+Kontrola potřebuje připojení k internetu; bez něj se tlačítko jen neobjeví.
 
 ### Načtení v DAW
 
@@ -342,7 +363,9 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 
 | Problém | Řešení |
 |---|---|
-| Mac: „plugin je poškozený“ | `xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3` a restart DAW. |
+| Mac: „plugin je poškozený“ | `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3` a restart DAW. |
+| Mac: instalátor nejde otevřít | Klikněte na `install_mac.command` pravým tlačítkem → Otevřít (ne dvojklikem). |
+| Tlačítko UPDATE se neukazuje | Máte nejnovější verzi, nebo nejste online. Kontrola proběhne jednou za spuštění DAW. |
 | DAW plugin nevidí | Zkontrolujte složku VST3 a spusťte nové prohledání pluginů. |
 | Analýza stojí na „Čekám na zvuk“ | Spusťte přehrávání; stopa musí mít signál nad −80 dBFS. |
 | Link není v seznamu Source | Obě instance musí běžet ve stejném procesu DAW (kap. 7). Link musí být zapnutý (okno „VOCALIZER Link“). |

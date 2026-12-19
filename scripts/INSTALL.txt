@@ -1,0 +1,33 @@
+VOCALIZER - installation / instalace
+====================================
+
+Close your DAW first. / Nejdriv zavrete DAW.
+
+WINDOWS
+  1. Unzip the archive. / Rozbalte zip.
+  2. Double-click  Install-VOCALIZER.bat  and allow administrator rights.
+     Dvakrat kliknete na  Install-VOCALIZER.bat  a povolte prava spravce.
+     -> C:\Program Files\Common Files\VST3\VOCALIZER.vst3
+  3. Start your DAW and rescan plugins. / Spustte DAW a prohledejte pluginy.
+
+MACOS (Apple Silicon + Intel)
+  1. Unzip the archive. / Rozbalte zip.
+  2. Right-click  install_mac.command  > Open (the first time macOS asks to confirm).
+     Pravym tlacitkem na  install_mac.command  > Otevrit (poprve to macOS potvrzuje).
+     -> ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+  3. Start your DAW and rescan plugins. / Spustte DAW a prohledejte pluginy.
+  The plugin is ad-hoc signed (not notarized). The installer removes the download
+  quarantine; if macOS still blocks it, run in Terminal:
+      xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+
+MANUAL INSTALL / RUCNI INSTALACE
+  Copy VOCALIZER.vst3 to your VST3 folder (see above).
+  Zkopirujte VOCALIZER.vst3 do slozky VST3 (viz vyse).
+
+UPDATES / AKTUALIZACE
+  When a new version is out, VOCALIZER shows an UPDATE button in its header.
+  It downloads this zip to your Downloads folder - then repeat the steps above.
+  Kdyz vyjde nova verze, VOCALIZER ukaze v hlavicce tlacitko UPDATE.
+  Stahne tento zip do slozky Stazene soubory - pak zopakujte kroky vyse.
+
+Manual / prirucka: MANUAL_CS.md, MANUAL_EN.md

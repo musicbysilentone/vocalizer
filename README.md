@@ -11,20 +11,17 @@ configures the whole chain. [English manual →](docs/MANUAL_EN.md)*
 
 ## Stažení a instalace
 
-Hotové soubory jsou na stránce **[Releases](../../releases)**.
+Hotové soubory jsou na stránce **[Releases](../../releases)**. Zavřete DAW, rozbalte zip a spusťte instalátor:
 
-| Systém | Soubor | Kam zkopírovat `VOCALIZER.vst3` |
+| Systém | Soubor | Instalace |
 |---|---|---|
-| macOS 10.13+ (Apple Silicon i Intel) | `VOCALIZER-<verze>-macOS-VST3.zip` | `~/Library/Audio/Plug-Ins/VST3/` |
-| Windows 10 / 11 (64bit) | `VOCALIZER-<verze>-Windows-VST3.zip` | `C:\Program Files\Common Files\VST3\` |
-
-Na Macu plugin poprvé odblokujte v Terminálu (není podepsaný certifikátem Apple):
-
-```
-xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
-```
+| macOS 10.13+ (Apple Silicon i Intel) | `VOCALIZER-<verze>-macOS-VST3.zip` | pravým tlačítkem `install_mac.command` → Otevřít |
+| Windows 10 / 11 (64bit) | `VOCALIZER-<verze>-Windows-VST3.zip` | dvojklik na `Install-VOCALIZER.bat` |
 
 Pak v DAW spusťte nové prohledání pluginů.
+
+**Aktualizace:** od verze 1.2 plugin sám zjistí novou verzi a ukáže v hlavičce tlačítko **UPDATE**,
+které stáhne zip do složky Stažené soubory.
 
 ## Funkce
 

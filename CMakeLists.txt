@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VOCALIZER VERSION 1.1.0 LANGUAGES C CXX)
+project(VOCALIZER VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,9 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/utf-8)   # source files are UTF-8 (Czech texts)
 endif()
+
+# GitHub owner/repo whose (public) Releases the plugin checks for updates
+set(VOCALIZER_UPDATE_REPO "musicbysilentone/vocalizer" CACHE STRING "GitHub owner/repo checked for updates")
 
 # Use a local JUCE checkout if given (-DJUCE_DIR=...), otherwise download it.
 if(DEFINED JUCE_DIR)
@@ -58,7 +61,8 @@ target_compile_definitions(VOCALIZER PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    VOCALIZER_VERSION="${PROJECT_VERSION}")
+    VOCALIZER_VERSION="${PROJECT_VERSION}"
+    VOCALIZER_UPDATE_REPO="${VOCALIZER_UPDATE_REPO}")
 
 target_link_libraries(VOCALIZER
     PRIVATE
@@ -79,7 +83,7 @@ if(VOCALIZER_TESTS)
         Source/PluginEditor.cpp
         Source/Analyzer.cpp
         Source/Params.cpp)
-    target_compile_definitions(VocalizerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 VOCALIZER_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(VocalizerTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 VOCALIZER_NO_UPDATE_CHECK=1 VOCALIZER_VERSION="${PROJECT_VERSION}")
     target_link_libraries(VocalizerTests PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_audio_formats
                           PUBLIC juce::juce_recommended_config_flags)
 endif()

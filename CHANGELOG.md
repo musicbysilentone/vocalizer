@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 – 2026-12-19
+
+### Novinky / New
+- **Automatické aktualizace (jako GUNMAN):** jednou za spuštění DAW plugin zkontroluje GitHub Releases;
+  při novější verzi ukáže v hlavičce tlačítko **UPDATE**, které stáhne zip pro váš systém do Stažených souborů.
+  **Automatic updates:** once per DAW session the plugin checks GitHub Releases and shows an **UPDATE**
+  button that downloads the zip for your system to Downloads.
+- **Instalátory v zipu / Installers in the zip:** Mac `install_mac.command` (odstraní i karanténu / also
+  removes the quarantine), Windows `Install-VOCALIZER.bat`; v zipu je i INSTALL.txt a příručky.
+
 ## 1.1.0 – 2026-12-18
 
 ### Novinky / New

@@ -114,6 +114,7 @@ public:
         const auto style = b.getProperties()["style"].toString();
         juce::Colour fill = on ? b.findColour (juce::TextButton::buttonOnColourId) : b.findColour (juce::TextButton::buttonColourId);
         if (style == "ghost" && ! on) fill = juce::Colours::transparentBlack;
+        if (style == "solid") fill = b.findColour (juce::TextButton::buttonColourId);
         if (style == "soft" && on) fill = col::accent.withAlpha (0.22f);
         if (over) fill = fill == juce::Colours::transparentBlack ? col::panelHi : fill.brighter (0.08f);
         if (down) fill = fill.darker (0.1f);

@@ -1,4 +1,4 @@
-# VOCALIZER 1.1 – User Manual
+# VOCALIZER 1.2 – User Manual
 
 VOCALIZER is a VST3 vocal processing plugin. It listens to 30 seconds of solo vocals, measures
 the voice and, following the style you pick (Pop, R&B, Hip-hop, Rock, Acoustic), sets up the whole
@@ -37,23 +37,43 @@ Mono or stereo tracks; output is always stereo. Sample rates 44.1 kHz and up (te
 
 ## 2. Installation
 
-Download the zip for your system from the repository's **Releases** page. Simply replace an older version.
+Download the zip for your system from the repository's **Releases** page (or with the **UPDATE**
+button in the plugin, see below) and **close your DAW**. The zip contains the plugin, an installer and this manual.
 
 ### Mac
 
-1. Unzip `VOCALIZER-1.1.0-macOS-VST3.zip`.
-2. Copy the `VOCALIZER.vst3` folder to `~/Library/Audio/Plug-Ins/VST3/`
-   (Finder: Go → Go to Folder… → paste the path).
-3. The plugin is not signed with an Apple Developer certificate. Unblock it once in Terminal:
+1. Unzip `VOCALIZER-1.2.0-macOS-VST3.zip`.
+2. In the `VOCALIZER` folder **right-click** `install_mac.command` → **Open** (macOS asks to confirm
+   the first time). It copies the plugin to `~/Library/Audio/Plug-Ins/VST3/` and removes the
+   download quarantine.
+3. If macOS still blocks the plugin, run in Terminal:
 
    ```
-   xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
    ```
 
 ### Windows
 
-1. Unzip `VOCALIZER-1.1.0-Windows-VST3.zip`.
-2. Copy the whole `VOCALIZER.vst3` folder to `C:\Program Files\Common Files\VST3\`.
+1. Unzip `VOCALIZER-1.2.0-Windows-VST3.zip`.
+2. In the `VOCALIZER` folder double-click `Install-VOCALIZER.bat` and allow administrator rights.
+   The plugin is copied to `C:\Program Files\Common Files\VST3\`.
+
+### Manual install
+
+You can also copy the `VOCALIZER.vst3` folder yourself – Mac: `~/Library/Audio/Plug-Ins/VST3/`,
+Windows: `C:\Program Files\Common Files\VST3\`.
+
+### Updates
+
+When its window opens (once per DAW session), VOCALIZER checks GitHub for a newer version. If there
+is one, an amber **UPDATE** button appears in the header:
+
+1. Click **UPDATE** → **Download**. The zip for your system is saved to your *Downloads* folder and shown.
+2. Close your DAW (the plugin cannot replace itself while it is loaded).
+3. Run the installer from the zip (see above) and reopen your DAW. Projects and settings are kept.
+
+The automatic check works from version 1.2.0 on – update from 1.1 or older once by hand.
+It needs an internet connection; without one the button simply does not appear.
 
 ### Loading it in your DAW
 
@@ -341,7 +361,9 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 
 | Problem | Fix |
 |---|---|
-| Mac: "plugin is damaged" | Run `xattr -cr ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3` and restart the DAW. |
+| Mac: "plugin is damaged" | Run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3` and restart the DAW. |
+| Mac: the installer won't open | Right-click `install_mac.command` → Open (not a double-click). |
+| No UPDATE button | You have the latest version, or you are offline. The check runs once per DAW session. |
 | DAW doesn't list the plugin | Check the VST3 folder and rescan plugins. |
 | Analysis stuck on "Waiting for audio" | Press play; the track must have signal above −80 dBFS. |
 | The Link is not under Source | Both instances must run in the same DAW process (section 7); the Link must be on (window "VOCALIZER Link"). |

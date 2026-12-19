@@ -35,19 +35,24 @@ jobs:
         if: runner.os == 'macOS'
         run: codesign --force --deep --sign - build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3
 
-      - name: Package zip
+      - name: Package zip (plugin + installer + manuals)
         shell: bash
         run: |
           VERSION=$(sed -nE 's/^project\(VOCALIZER VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
           NAME="VOCALIZER-${VERSION}-${{ matrix.name }}-VST3.zip"
-          mkdir -p dist
-          cd build/VOCALIZER_artefacts/Release/VST3
+          OUT=dist/VOCALIZER
+          mkdir -p "$OUT"
+          cp -R build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3 "$OUT/"
+          cp scripts/INSTALL.txt docs/MANUAL_CS.md docs/MANUAL_EN.md "$OUT/"
           if [ "$RUNNER_OS" = "macOS" ]; then
-            ditto -c -k --keepParent VOCALIZER.vst3 "$GITHUB_WORKSPACE/dist/$NAME"
+            cp scripts/install_mac.command "$OUT/"
+            chmod +x "$OUT/install_mac.command"
+            (cd dist && ditto -c -k --keepParent VOCALIZER "$NAME")
           else
-            7z a -tzip "$GITHUB_WORKSPACE/dist/$NAME" VOCALIZER.vst3 > /dev/null
+            cp scripts/Install-VOCALIZER.bat scripts/install_windows.ps1 "$OUT/"
+            (cd dist && 7z a -tzip "$NAME" VOCALIZER > /dev/null)
           fi
-          ls -la "$GITHUB_WORKSPACE/dist"
+          ls -la dist
 
       - name: Upload
         uses: actions/upload-artifact@v5
