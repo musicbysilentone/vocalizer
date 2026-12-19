@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0 – 2026-12-20
+
+### Novinky / New
+- **Pásma Mix fit jdou přidávat a mazat / Add and remove Mix fit bands:** 1–8 pásem, která dělí celé
+  spektrum beatu (výhybky Linkwitz-Riley s plochým součtem). **1 pásmo = ducking celého beatu.**
+  Hranice pásem se táhnou myší, **+ Pásmo** rozdělí nejširší pásmo, **×** pásmo smaže.
+  1–8 bands that split the whole spectrum (flat-sum LR4 crossovers); 1 band = the whole beat ducks;
+  drag the edges, + Band splits the widest, × removes one.
+- **Limit (max. GR) u každého pásma / Limit (max. GR) per band:** táhne se v grafu nahoru/dolů.
+  Drag it up/down in the graph.
+- Auto-ladění navrhne i rozdělení pásem a Limity. / Auto-tune also lays out the bands and their Limits.
+
+### Změny / Changes
+- Zrušeno: Range a přepínač Sidechain/Frequency (nahrazeno Limitem pásem a 1 pásmem).
+  Removed: Range and the Sidechain/Frequency switch (replaced by per-band Limits and 1 band).
+- Na dlaždici Mix fit je teď Threshold. / The Mix fit tile now shows Threshold.
+- Preset nemění nastavení Mix fit. / Presets don't touch Mix fit.
+
 ## 1.4.0 – 2026-12-19
 
 ### Novinky / New

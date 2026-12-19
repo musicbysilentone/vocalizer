@@ -58,6 +58,11 @@ struct Biquad
         double w = juce::MathConstants<double>::twoPi * std::min (f, sr * 0.45) / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
         set ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al);
     }
+    void allpass (double sr, double f, double q = 0.7071)
+    {
+        double w = juce::MathConstants<double>::twoPi * std::min (f, sr * 0.45) / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
+        set (1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al);
+    }
     void bandpass (double sr, double f, double q)
     {
         double w = juce::MathConstants<double>::twoPi * std::min (f, sr * 0.45) / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
@@ -200,8 +205,11 @@ struct Settings
     float rvMix = 0.12f, rvSize = 0.5f, rvPredelay = 25, rvDamp = 0.5f;
     float rvLowcut = 250, rvHighcut = 8000, rvMid = 0, rvMidFreq = 1000;
     float rvLowcutQ = 0.7071f, rvMidQ = 0.8f, rvHighcutQ = 0.7071f;
-    float mfDepth = 3, mfThr = -4, mfRatio = 2, mfAtk = 40, mfRel = 400, mfMode = 1;
-    float mfBand[10] { 0, 0, 1, 1, 1, 1, 1, 1, 1, 1 };
+    float mfThr = -4, mfRatio = 2, mfAtk = 80, mfRel = 400;
+    int mfCount = 4;
+    float mfXover[7] { 150, 1000, 5000, 8000, 10000, 12000, 14000 };
+    float mfLimit[8] { 3, 3, 3, 3, 3, 3, 3, 3 };
+    float mfEnable[8] { 0, 1, 1, 1, 1, 1, 1, 1 };
     float swWidth = 1.1f, swDouble = 0.12f, swMono = 120;
     float outGain = 0;
     double bpm = 120;
@@ -221,6 +229,55 @@ inline void defaultOrder (int* order, int& count)
     count = 0;
     for (int m : def) order[count++] = m;
 }
+
+// Splits a signal into 1..8 bands with Linkwitz-Riley 24 dB/oct crossovers. Every band also runs
+// through the all-passes of the crossovers above it, so the bands add up to a flat response.
+class Crossover
+{
+public:
+    void setup (double rate, int count, const float* xo)
+    {
+        count = juce::jlimit (1, link::maxFit, count);
+        if (count != n) reset();
+        n = count;
+        float f[link::maxFit - 1] {};
+        for (int k = 0; k < n - 1; ++k)   // keep them in order and apart
+            f[k] = juce::jlimit (k == 0 ? 20.0f : f[k - 1] * 1.05f, (float) (rate * 0.45), xo[k]);
+        for (int k = 0; k < n - 1; ++k)
+        {
+            if (f[k] == last[k] && rate == lastRate) continue;
+            last[k] = f[k];
+            for (auto& b : lp[k]) b.lowpass (rate, f[k], 0.7071);
+            for (auto& b : hp[k]) b.highpass (rate, f[k], 0.7071);
+            for (int band = 0; band < k; ++band) ap[band][k].allpass (rate, f[k], 0.7071);
+        }
+        lastRate = rate;
+    }
+    int bands() const { return n; }
+    void process (float x, float* out)
+    {
+        float rest = x;
+        for (int k = 0; k < n - 1; ++k)
+        {
+            float lo = lp[k][1].process (lp[k][0].process (rest));
+            for (int j = k + 1; j < n - 1; ++j) lo = ap[k][j].process (lo);
+            out[k] = lo;
+            rest = hp[k][1].process (hp[k][0].process (rest));
+        }
+        out[n - 1] = rest;
+    }
+    void reset()
+    {
+        for (auto& a : lp) for (auto& b : a) b.reset();
+        for (auto& a : hp) for (auto& b : a) b.reset();
+        for (auto& a : ap) for (auto& b : a) b.reset();
+    }
+private:
+    int n = 1;
+    double lastRate = 0;
+    float last[link::maxFit - 1] {};
+    Biquad lp[link::maxFit - 1][2], hp[link::maxFit - 1][2], ap[link::maxFit][link::maxFit - 1];
+};
 
 // ------------------------------------------------------------------------------------------------
 // tanh with first-order antiderivative anti-aliasing (for the extra saturation slots, no oversampling)
@@ -551,7 +608,7 @@ public:
         // the chain runs in the order the user arranged the tiles; Mix fit measures the vocal
         // right before the first delay/reverb (so echoes and tails don't count as singing)
         bool measured = false;
-        auto measure = [&] { if (! measured && s.on[MixFit]) fitAnalyse (L, R, n); measured = true; };
+        auto measure = [&] { if (! measured && s.on[MixFit]) fitAnalyse (L, R, n, s); measured = true; };
         bool hadSat = false;
         for (int o = 0; o < s.orderCount; ++o)
         {
@@ -889,10 +946,11 @@ private:
     Biquad fitBp[link::numBands];
     Envelope fitEnv[link::numBands], fitEnvAll;
 
-    void fitAnalyse (const float* L, const float* R, int n)
+    void fitAnalyse (const float* L, const float* R, int n, const Settings& s)
     {
         // smooth, loudness-like envelopes: the beat must not follow every consonant
         for (int b = 0; b < link::numBands; ++b) { fitBp[b].bandpass (sr, link::bandCentres[b], 1.2); fitEnv[b].setTimes (sr, 12.0f, 280.0f); }
+        for (auto& e : fitUEnv) e.setTimes (sr, 12.0f, 280.0f);
         fitEnvAll.setTimes (sr, 12.0f, 280.0f);
         for (int i = 0; i < n; ++i)
         {
@@ -907,7 +965,7 @@ private:
         const float lvl = gainToDb (fitEnvAll.y);
         fitPeak = std::max (lvl, fitPeak - 3.0f * dt);
         const bool active = lvl > -65.0f && lvl > fitPeak - 24.0f;
-        const float k = 1.0f - std::exp (-dt / 2.5f);
+        const float k = 1.0f - std::exp (-dt / 2.5f), kk = k;
         float bandDb[link::numBands], top = -200.0f;
         for (int b = 0; b < link::numBands; ++b)
         {
@@ -926,12 +984,44 @@ private:
         }
         fitLevelDb.store (lvl);
         fitActive.store (active);
+
+        // the user's bands (same crossovers as on the beat), for the ducking itself
+        const int nb = juce::jlimit (1, link::maxFit, s.mfCount);
+        if (nb != fitUCount) { fitUInit = false; fitUCount = nb; }
+        fitUXo.setup (sr, nb, s.mfXover);
+        float bands[link::maxFit];
+        for (int i = 0; i < n; ++i)
+        {
+            fitUXo.process (0.5f * (L[i] + R[i]), bands);
+            for (int k = 0; k < nb; ++k) fitUEnv[k].process (bands[k]);
+        }
+        float uDb[link::maxFit], uTop = -200.0f;
+        for (int k = 0; k < nb; ++k)
+        {
+            uDb[k] = gainToDb (fitUEnv[k].y);
+            if (active) fitUTypical[k] = fitUInit ? fitUTypical[k] + kk * (uDb[k] - fitUTypical[k]) : uDb[k];
+            uTop = std::max (uTop, fitUTypical[k]);
+        }
+        if (active) fitUInit = true;
+        for (int k = 0; k < link::maxFit; ++k)
+        {
+            if (k >= nb) { fitULvlDb[(size_t) k].store (-100.0f); fitUActDb[(size_t) k].store (-60.0f); continue; }
+            const float significance = juce::jlimit (0.0f, 1.0f, (fitUTypical[k] - uTop + 32.0f) / 12.0f);
+            fitULvlDb[(size_t) k].store (uDb[k]);
+            fitUActDb[(size_t) k].store (fitUInit ? uDb[k] - fitUTypical[k] - 40.0f * (1.0f - significance) : -60.0f);
+        }
     }
     float fitPeak = -100.0f, fitTypical[link::numBands] {};
     bool fitTypicalInit = false;
+    Crossover fitUXo;
+    Envelope fitUEnv[link::maxFit];
+    float fitUTypical[link::maxFit] {};
+    bool fitUInit = false;
+    int fitUCount = 0;
 
 public:
     std::array<std::atomic<float>, link::numBands> fitBandDb {}, fitActDb {};
+    std::array<std::atomic<float>, link::maxFit> fitULvlDb {}, fitUActDb {};
     std::atomic<float> fitLevelDb { -100.0f };
     std::atomic<bool> fitActive { false };
 private:
@@ -951,12 +1041,13 @@ private:
 struct FitInput
 {
     bool active = false;
-    int mode = 1;                               // 0 sidechain (whole beat), 1 frequency
-    float vocalBandDb[link::numBands] {};      // dBFS per band (masking test)
-    float vocalActDb[link::numBands] {};       // relative to the vocal's normal level (threshold test)
-    float vocalLevelDb = -100;
-    float depth = 3, thr = -4, ratio = 2, atk = 40, rel = 400;   // depth = Range (max. reduction)
-    int bandMask = 0x3fc;
+    int count = 4;
+    float xover[link::maxFit - 1] { 150, 1000, 5000, 8000, 10000, 12000, 14000 };
+    float vocalLvlDb[link::maxFit] {};         // dBFS per band (masking test)
+    float vocalActDb[link::maxFit] {};         // relative to the vocal's normal level (threshold test)
+    float limitDb[link::maxFit] { 3, 3, 3, 3, 3, 3, 3, 3 };
+    int onMask = 0xfe;
+    float thr = -4, ratio = 2, atk = 80, rel = 400;
 };
 
 class FitProcessor
@@ -969,135 +1060,93 @@ public:
         {
             detect[b].bandpass (sr, link::bandCentres[b], 1.2);
             detect[b].reset();
-            env[b].setTimes (sr, 60.0f, 900.0f); env[b].reset();   // slow: kicks and snares must not move the ducking
-            red[b] = red2[b] = hold[b] = held[b] = 0;
-            for (int c = 0; c < 2; ++c) { eq[c][b].reset(); eq[c][b].peak (sr, link::bandCentres[b], bandQ, 0.0); }
-            gainX[b] = 0;
+            env[b].setTimes (sr, 60.0f, 900.0f); env[b].reset();
         }
-        broad = broad2 = broadHeld = broadHold = 0;
-        // how much a 1 dB dip in band j lowers the centre of band i: neighbouring bells overlap,
-        // so the filter gains are solved for (otherwise 3 dB per band would add up to ~6 dB)
-        for (int j = 0; j < link::numBands; ++j)
+        for (int k = 0; k < link::maxFit; ++k)
         {
-            Biquad t; t.peak (sr, link::bandCentres[j], bandQ, -1.0);
-            for (int i = 0; i < link::numBands; ++i) overlap[i][j] = (float) -magDb (t, link::bandCentres[i], sr);
+            benv[k].setTimes (sr, 60.0f, 900.0f); benv[k].reset();   // slow: kicks and snares must not move the ducking
+            red[k] = red2[k] = hold[k] = held[k] = 0;
+            gain[k] = 1;
         }
+        for (auto& x : xo) x.reset();
     }
 
-    static double magDb (const Biquad& b, double f, double rate)
-    {
-        const double w = juce::MathConstants<double>::twoPi * f / rate;
-        const std::complex<double> z1 = std::polar (1.0, -w), z2 = z1 * z1;
-        const double m = std::abs ((double) b.b0 + (double) b.b1 * z1 + (double) b.b2 * z2)
-                       / std::abs (1.0 + (double) b.a1 * z1 + (double) b.a2 * z2);
-        return 20.0 * std::log10 (std::max (m, 1e-9));
-    }
+    float reductionDb[link::maxFit] {};   // GR per band
+    float beatLvlDb[link::maxFit] {};
+    float beatBandDb[link::numBands] {};  // fixed grid for auto-tune
 
-    float reductionDb[link::numBands] {};
-    float beatBandDb[link::numBands] {};
-    float broadbandDb = 0;
-
-    // Ducking is deliberately slow and smooth: activity curves are soft, every band is blended with
-    // its neighbours (no single-band notches), short gaps between syllables are held, and the gain
-    // goes through two cascaded smoothers plus a slew limit, so the beat never jumps in level.
+    // A multiband compressor on the beat, driven by the vocal: the beat is split into the user's
+    // bands (LR4, flat sum); each band is turned down by how far the vocal is above Threshold,
+    // through Ratio, never more than that band's Limit. Hold + two smoothing stages + a rate limit.
     void process (juce::AudioBuffer<float>& buffer, const FitInput& in)
     {
         const int n = buffer.getNumSamples();
         auto* L = buffer.getWritePointer (0);
         auto* R = buffer.getWritePointer (1);
-        // Attack / Release are the user's; hold and the rate limit follow them
+        const int nb = juce::jlimit (1, link::maxFit, in.count);
+        for (auto& x : xo) x.setup (sr, nb, in.xover);
+
         const float atkMs = juce::jlimit (1.0f, 2000.0f, in.atk), relMs = juce::jlimit (10.0f, 5000.0f, in.rel);
         const float holdMs = std::min (250.0f, relMs * 0.35f);
-        const float range = std::max (0.1f, in.depth);
-        const float slewAtk = std::max (10.0f, 2.5f * range / (atkMs * 0.001f));   // dB per second
-        const float slewRel = std::max (4.0f, 2.5f * range / (relMs * 0.001f));
         const float slope = 1.0f - 1.0f / std::max (1.0f, in.ratio);
         constexpr int sub = 32;
         constexpr float knee = 6.0f;
-
         auto smoothstep = [] (float x) { x = juce::jlimit (0.0f, 1.0f, x); return x * x * (3.0f - 2.0f * x); };
-        // compressor curve on the vocal's activity: how much to duck for this much singing
-        auto curve = [&] (float act)
-        {
-            const float over = act - in.thr;
-            float gr = 0;
-            if (over > knee * 0.5f) gr = slope * over;
-            else if (over > -knee * 0.5f) { const float t = over + knee * 0.5f; gr = slope * t * t / (2.0f * knee); }
-            return std::min (gr, range);
-        };
 
+        float bl[link::maxFit], br[link::maxFit];
         for (int start = 0; start < n; start += sub)
         {
             const int len = std::min (sub, n - start);
             const float dt = (float) len / (float) sr * 1000.0f;
-            // 1) beat level per band (slow)
+
+            // new gains for this sub-block from the levels so far
+            float target[link::maxFit] {};
+            for (int k = 0; k < nb; ++k)
+            {
+                beatLvlDb[k] = gainToDb (benv[k].y);
+                const bool on = (in.onMask >> k) & 1;
+                if (! in.active || ! on) continue;
+                const float over = in.vocalActDb[k] - in.thr;
+                float gr = 0;
+                if (over > knee * 0.5f) gr = slope * over;
+                else if (over > -knee * 0.5f) { const float t = over + knee * 0.5f; gr = slope * t * t / (2.0f * knee); }
+                // the beat must actually have energy there; levels are pre-fader, so stay generous
+                const float mask = 0.5f + 0.5f * smoothstep ((beatLvlDb[k] - in.vocalLvlDb[k] + 24.0f) / 18.0f);
+                const float alive = smoothstep ((beatLvlDb[k] + 80.0f) / 20.0f);
+                target[k] = std::min (gr * mask * alive, std::max (0.0f, in.limitDb[k]));
+            }
+            float g1[link::maxFit];
+            for (int k = 0; k < link::maxFit; ++k)
+            {
+                const bool on = k < nb && ((in.onMask >> k) & 1);
+                const float lim = std::max (0.1f, in.limitDb[k]);
+                const float slewAtk = std::max (10.0f, 2.5f * lim / (atkMs * 0.001f));   // dB per second
+                const float slewRel = std::max (4.0f, 2.5f * lim / (relMs * 0.001f));
+                follow (on ? target[k] : 0.0f, held[k], hold[k], red[k], red2[k], dt, atkMs, relMs, holdMs, slewAtk, slewRel);
+                red2[k] = std::min (red2[k], std::max (0.0f, in.limitDb[k]));
+                reductionDb[k] = k < nb ? red2[k] : 0.0f;
+                g1[k] = dbToGain (-red2[k]);
+            }
+
             for (int i = start; i < start + len; ++i)
             {
+                const float t = (float) (i - start + 1) / (float) len;   // no steps inside the block
                 const float m = 0.5f * (L[i] + R[i]);
                 for (int b = 0; b < link::numBands; ++b) env[b].process (detect[b].process (m));
-            }
-            // 2) target reduction per band
-            float raw[link::numBands] {}, target[link::numBands] {};
-            bool enabled[link::numBands] {};
-            float broadTarget = 0;
-            for (int b = 0; b < link::numBands; ++b)
-            {
-                beatBandDb[b] = gainToDb (env[b].y);
-                enabled[b] = (in.bandMask >> b) & 1;
-                if (! in.active || ! enabled[b]) continue;
-                const float gr = curve (in.vocalActDb[b]);
-                // the beat must actually have energy there; levels are pre-fader, so stay generous
-                const float mask = 0.5f + 0.5f * smoothstep ((beatBandDb[b] - in.vocalBandDb[b] + 24.0f) / 18.0f);
-                const float alive = smoothstep ((beatBandDb[b] + 80.0f) / 20.0f);
-                raw[b] = gr * mask * alive;
-                broadTarget = std::max (broadTarget, gr);
-            }
-            // blend with the neighbours: a broad, gentle dip instead of a sharp notch in one point;
-            // switched-off bands stay untouched
-            for (int b = 0; b < link::numBands; ++b)
-            {
-                if (! enabled[b]) { target[b] = 0; continue; }
-                const float l = raw[std::max (0, b - 1)], r = raw[std::min (link::numBands - 1, b + 1)];
-                target[b] = std::min (range, std::max (0.25f * l + 0.5f * raw[b] + 0.25f * r, 0.8f * raw[b]));
-            }
-            if (! (in.active && in.mode == 0)) broadTarget = 0;
-
-            const bool freqMode = in.mode != 0;
-            for (int b = 0; b < link::numBands; ++b)
-            {
-                follow (freqMode ? target[b] : 0.0f, held[b], hold[b], red[b], red2[b], dt, atkMs, relMs, holdMs, slewAtk, slewRel);
-                if (! enabled[b] && red2[b] < 0.01f) red2[b] = red[b] = held[b] = 0;
-            }
-            // filter gains so that the dip at every band centre is what the band asks for
-            // (projected Gauss-Seidel, warm-started; switched-off bands get no filter at all)
-            for (int it = 0; it < 4; ++it)
-                for (int j = 0; j < link::numBands; ++j)
+                xo[0].process (L[i], bl);
+                xo[1].process (R[i], br);
+                float l = 0, r = 0;
+                for (int k = 0; k < nb; ++k)
                 {
-                    if (! enabled[j] || ! freqMode) { gainX[j] = 0; continue; }
-                    float r = red2[j];
-                    for (int k = 0; k < link::numBands; ++k) if (k != j) r -= overlap[j][k] * gainX[k];
-                    gainX[j] = juce::jlimit (0.0f, range * 1.5f, r / overlap[j][j]);
+                    benv[k].process (0.5f * (bl[k] + br[k]));
+                    const float g = gain[k] + (g1[k] - gain[k]) * t;
+                    l += bl[k] * g; r += br[k] * g;
                 }
-            for (int b = 0; b < link::numBands; ++b)
-            {
-                float actual = 0;
-                for (int k = 0; k < link::numBands; ++k) actual += overlap[b][k] * gainX[k];
-                reductionDb[b] = freqMode ? std::max (0.0f, actual) : 0.0f;
-                for (int c = 0; c < 2; ++c) eq[c][b].peak (sr, link::bandCentres[b], bandQ, -gainX[b]);
+                L[i] = l; R[i] = r;
             }
-            follow (freqMode ? 0.0f : broadTarget, broadHeld, broadHold, broad, broad2, dt, atkMs, relMs, holdMs, slewAtk, slewRel);
-            broadbandDb = broad2;
-
-            const float g0 = gPrev, g1 = dbToGain (-broad2);
-            for (int i = start; i < start + len; ++i)
-            {
-                const float g = g0 + (g1 - g0) * (float) (i - start + 1) / (float) len;   // no steps inside the block
-                float l = L[i], r = R[i];
-                for (int b = 0; b < link::numBands; ++b) { l = eq[0][b].process (l); r = eq[1][b].process (r); }
-                L[i] = l * g; R[i] = r * g;
-            }
-            gPrev = g1;
+            for (int k = 0; k < link::maxFit; ++k) gain[k] = g1[k];
         }
+        for (int b = 0; b < link::numBands; ++b) beatBandDb[b] = gainToDb (env[b].y);
     }
 
 private:
@@ -1116,12 +1165,11 @@ private:
         s2 += step;
     }
 
-    static constexpr double bandQ = 1.2;   // neighbouring bands overlap smoothly
-    float overlap[link::numBands][link::numBands] {}, gainX[link::numBands] {};
     double sr = 44100;
-    Biquad detect[link::numBands], eq[2][link::numBands];
-    Envelope env[link::numBands];
-    float red[link::numBands] {}, red2[link::numBands] {}, held[link::numBands] {}, hold[link::numBands] {};
-    float broad = 0, broad2 = 0, broadHeld = 0, broadHold = 0, gPrev = 1;
+    Biquad detect[link::numBands];
+    Envelope env[link::numBands], benv[link::maxFit];
+    Crossover xo[2];
+    float red[link::maxFit] {}, red2[link::maxFit] {}, held[link::maxFit] {}, hold[link::maxFit] {}, gain[link::maxFit] {};
 };
+
 } // namespace nv::dsp

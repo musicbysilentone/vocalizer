@@ -94,6 +94,12 @@ public:
     FitTune getFitTuneState() const { return fitTuneState; }
     float getFitTuneProgress() const { return (float) tuneFrames.size() / (float) tuneFramesNeeded; }
     bool isFitTuned() const { return ! tunedFit.empty(); }
+
+    // ---------- Mix fit bands (1..8, edges at the crossovers) ----------
+    int getFitBandCount() const;
+    float getFitEdge (int index) const;          // 0 = 20 Hz, count = 20 kHz, between: crossovers
+    bool addFitBand();                           // splits the widest band
+    bool removeFitBand (int band);               // the neighbour takes over its range
     int getOwnSlot() const { return ownSlot; }
     juce::String getTrackName() const { return trackName; }
 
@@ -127,7 +133,12 @@ private:
     std::atomic<int> capturePos { 0 }, captureState { 0 };
     double captureRate = 44100;
     std::atomic<bool> analysisRequested { false }, resultReady { false }, autoParamChanged { false }, presetChanged { false };
-    std::atomic<float>* fitBandRaw[nv::link::numBands] {};
+    std::atomic<float>* fitBandRaw[nv::link::maxFit] {};
+    std::atomic<float>* fitLimitRaw[nv::link::maxFit] {};
+    std::atomic<float>* fitXoverRaw[nv::link::maxFit - 1] {};
+    std::atomic<float>* fitCountRaw = nullptr;
+    void setFitBandLayout (int count, const float* xo, const float* lim, const float* on);
+    bool presetApplying = false;
     std::atomic<double> lastBpm { 120.0 };
     struct TuneTimer : juce::Timer
     {

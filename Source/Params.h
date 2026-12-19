@@ -7,7 +7,7 @@ namespace nv
 
     enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, MixFit, NumModules };
 
-    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction, Q, OnOff };
+    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction, Q, OnOff, Count };
 
     struct ParamDef
     {
@@ -51,7 +51,9 @@ namespace nv
     struct PresetInfo { const char* en; const char* cz; const char* goalEn; const char* goalCz; };
     inline constexpr int numPresets = 9;   // 0 = none (style only)
     const PresetInfo& presetInfo (int index);
-    juce::String fitBandParamId (int band);   // "mf_b0".."mf_b9"
+    juce::String fitBandParamId (int band);    // "mf_e0".."mf_e7"  band on/off
+    juce::String fitLimitParamId (int band);   // "mf_l0".."mf_l7"  max. gain reduction
+    juce::String fitXoverParamId (int index);  // "mf_x1".."mf_x7"  crossover between band index and index+1
 
     inline constexpr float delayBeats[] = { 1.0f, 0.75f, 0.5f, 0.25f, 1.5f, 2.0f };
     inline constexpr const char* delayNames[] = { "1/4", "1/8 D", "1/8", "1/16", "1/4 D", "1/2" };

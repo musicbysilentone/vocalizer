@@ -21,7 +21,7 @@ const Binding bindings[] = {
     { "rv_mix", &dsp::Settings::rvMix },       { "rv_size", &dsp::Settings::rvSize },      { "rv_predelay", &dsp::Settings::rvPredelay },
     { "rv_damp", &dsp::Settings::rvDamp },     { "rv_lowcut", &dsp::Settings::rvLowcut }, { "rv_highcut", &dsp::Settings::rvHighcut },
     { "rv_mid", &dsp::Settings::rvMid },       { "rv_mid_freq", &dsp::Settings::rvMidFreq },
-    { "mf_depth", &dsp::Settings::mfDepth },   { "mf_thr", &dsp::Settings::mfThr },       { "mf_mode", &dsp::Settings::mfMode },
+    { "mf_thr", &dsp::Settings::mfThr },
     { "mf_ratio", &dsp::Settings::mfRatio },   { "mf_atk", &dsp::Settings::mfAtk },       { "mf_rel", &dsp::Settings::mfRel },
     { "sw_width", &dsp::Settings::swWidth },   { "sw_double", &dsp::Settings::swDouble },  { "sw_mono", &dsp::Settings::swMono },
 };
@@ -59,7 +59,13 @@ VocalizerProcessor::VocalizerProcessor()
     apvts.addParameterListener (id::character, this);
     apvts.addParameterListener (id::style, this);
     apvts.addParameterListener (id::preset, this);
-    for (int b = 0; b < link::numBands; ++b) fitBandRaw[b] = apvts.getRawParameterValue (fitBandParamId (b));
+    fitCountRaw = apvts.getRawParameterValue ("mf_n");
+    for (int k = 0; k < link::maxFit; ++k)
+    {
+        fitBandRaw[k] = apvts.getRawParameterValue (fitBandParamId (k));
+        fitLimitRaw[k] = apvts.getRawParameterValue (fitLimitParamId (k));
+        if (k < link::maxFit - 1) fitXoverRaw[k] = apvts.getRawParameterValue (fitXoverParamId (k));
+    }
     fitTuner.startTimerHz (10);
 
     uiState.setProperty ("lang", 0, nullptr);
@@ -124,26 +130,27 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             auto& sl = link::Registry::get().slot (idx);
             const double age = juce::Time::getMillisecondCounterHiRes() - sl.vocalStamp.load();
             in.active = sl.enabled.load() != 0 && age < 400.0;
-            in.mode = sl.mode.load();
-            for (int b = 0; b < link::numBands; ++b)
+            in.count = sl.count.load();
+            for (int k = 0; k < link::maxFit; ++k)
             {
-                in.vocalBandDb[b] = sl.vocalBandDb[(size_t) b].load();
-                in.vocalActDb[b] = sl.vocalActDb[(size_t) b].load();
+                in.vocalLvlDb[k] = sl.vocalLvlDb[(size_t) k].load();
+                in.vocalActDb[k] = sl.vocalActDb[(size_t) k].load();
+                in.limitDb[k] = sl.limitDb[(size_t) k].load();
+                if (k < link::maxFit - 1) in.xover[k] = sl.xover[(size_t) k].load();
             }
-            in.vocalLevelDb = sl.vocalLevelDb.load();
-            in.depth = sl.depth.load(); in.thr = sl.thr.load(); in.ratio = sl.ratio.load();
-            in.atk = sl.atk.load(); in.rel = sl.rel.load(); in.bandMask = sl.bandMask.load();
+            in.thr = sl.thr.load(); in.ratio = sl.ratio.load();
+            in.atk = sl.atk.load(); in.rel = sl.rel.load(); in.onMask = sl.onMask.load();
         }
         fitProc.process (buffer, in);
         if (idx >= 0)
         {
             auto& sl = link::Registry::get().slot (idx);
-            for (int b = 0; b < link::numBands; ++b)
+            for (int k = 0; k < link::maxFit; ++k)
             {
-                sl.reductionDb[(size_t) b].store (fitProc.reductionDb[b]);
-                sl.beatBandDb[(size_t) b].store (fitProc.beatBandDb[b]);
+                sl.reductionDb[(size_t) k].store (fitProc.reductionDb[k]);
+                sl.beatLvlDb[(size_t) k].store (fitProc.beatLvlDb[k]);
             }
-            sl.broadbandDb.store (fitProc.broadbandDb);
+            for (int b = 0; b < link::numBands; ++b) sl.beatBandDb[(size_t) b].store (fitProc.beatBandDb[b]);
             sl.linkStamp.store (juce::Time::getMillisecondCounterHiRes());
         }
         outPeak.store (std::max (buffer.getMagnitude (0, 0, n), buffer.getMagnitude (1, 0, n)));
@@ -195,7 +202,13 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         for (int j = 0; j < (int) sp.params.size(); ++j)
             settings.slotVal[k][j] = fxToValue (sp.params[(size_t) j], slotRaw[k][j]->load());
     }
-    for (int b = 0; b < link::numBands; ++b) settings.mfBand[b] = fitBandRaw[b]->load();
+    settings.mfCount = juce::jlimit (1, link::maxFit, juce::roundToInt (fitCountRaw->load()));
+    for (int k = 0; k < link::maxFit; ++k)
+    {
+        settings.mfEnable[k] = fitBandRaw[k]->load();
+        settings.mfLimit[k] = fitLimitRaw[k]->load();
+        if (k < link::maxFit - 1) settings.mfXover[k] = fitXoverRaw[k]->load();
+    }
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
             if (auto bpm = pos->getBpm())
@@ -215,16 +228,17 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             if (on)
             {
                 int mask = 0;
-                for (int b = 0; b < link::numBands; ++b)
+                for (int k = 0; k < link::maxFit; ++k)
                 {
-                    sl.vocalBandDb[(size_t) b].store (chain.fitBandDb[(size_t) b].load());
-                    sl.vocalActDb[(size_t) b].store (chain.fitActDb[(size_t) b].load());
-                    if (settings.mfBand[b] > 0.5f) mask |= 1 << b;
+                    sl.vocalLvlDb[(size_t) k].store (chain.fitULvlDb[(size_t) k].load());
+                    sl.vocalActDb[(size_t) k].store (chain.fitUActDb[(size_t) k].load());
+                    sl.limitDb[(size_t) k].store (settings.mfLimit[k]);
+                    if (k < link::maxFit - 1) sl.xover[(size_t) k].store (settings.mfXover[k]);
+                    if (settings.mfEnable[k] > 0.5f) mask |= 1 << k;
                 }
-                sl.vocalLevelDb.store (chain.fitLevelDb.load());
-                sl.mode.store (settings.mfMode > 0.5f ? 1 : 0);
-                sl.depth.store (settings.mfDepth); sl.thr.store (settings.mfThr); sl.ratio.store (settings.mfRatio);
-                sl.atk.store (settings.mfAtk); sl.rel.store (settings.mfRel); sl.bandMask.store (mask);
+                sl.count.store (settings.mfCount);
+                sl.thr.store (settings.mfThr); sl.ratio.store (settings.mfRatio);
+                sl.atk.store (settings.mfAtk); sl.rel.store (settings.mfRel); sl.onMask.store (mask);
                 sl.vocalStamp.store (juce::Time::getMillisecondCounterHiRes());
             }
         }
@@ -303,7 +317,9 @@ void VocalizerProcessor::handleAsyncUpdate()
     if (presetChanged.exchange (false))
     {
         autoParamChanged.store (false);
+        presetApplying = true;
         applyAuto (true);
+        presetApplying = false;
     }
     if (autoParamChanged.exchange (false))
         applyAuto (false);
@@ -430,9 +446,17 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
         { "rv_lowcut", st.rvLow }, { "rv_highcut", st.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
         { "sw_width", 1.0f + (st.width - 1.0f) * a + c.width }, { "sw_double", st.dbl * a }, { "sw_mono", 120.0f },
-        { "mf_depth", st.fitDepth }, { "mf_thr", -4.0f }, { "mf_ratio", 2.0f }, { "mf_atk", 80.0f }, { "mf_rel", 400.0f }, { "mf_mode", 1.0f },
+        { "mf_thr", -4.0f }, { "mf_ratio", 2.0f }, { "mf_atk", 80.0f }, { "mf_rel", 400.0f }, { "mf_n", 4.0f },
     };
-    for (int b = 0; b < link::numBands; ++b) v[fitBandParamId (b)] = link::bandCentres[b] >= 150.0f ? 1.0f : 0.0f;
+    {
+        const float xo[] = { 150, 1000, 5000, 8000, 10000, 12000, 14000 };
+        for (int k = 0; k < link::maxFit; ++k)
+        {
+            v[fitBandParamId (k)] = k == 0 ? 0.0f : 1.0f;         // sub/bass band off
+            v[fitLimitParamId (k)] = st.fitDepth;
+            if (k < link::maxFit - 1) v[fitXoverParamId (k)] = xo[k];
+        }
+    }
 
     // preset on top
     {
@@ -469,7 +493,9 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         {
             auto it = v.find (d->id);
             const float val = juce::jlimit (d->min, d->max, it != v.end() ? it->second : d->def);
-            if (overwriteEdited || ! edited)
+            // a preset never touches Mix fit (that belongs to the beat, not to the vocal's sound)
+            const bool force = overwriteEdited && ! (presetApplying && m == MixFit);
+            if (force || ! edited)
                 setParam (d->id, val);
             autoValues[d->id] = val;
         }
@@ -663,7 +689,7 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
         for (int i = 0; i < fitTree.getNumProperties(); ++i)
         {
             const auto k = fitTree.getPropertyName (i);
-            tunedFit[k.toString()] = (float) fitTree.getProperty (k);
+            if (findDef (k.toString()) != nullptr) tunedFit[k.toString()] = (float) fitTree.getProperty (k);
         }
     fitTuneAutoStarted = ! tunedFit.empty();
     fitTuneState = tunedFit.empty() ? FitTune::Idle : FitTune::Done;
@@ -749,31 +775,61 @@ void VocalizerProcessor::finishFitTune()
     float voc[link::numBands], bt[link::numBands], vTop = -200.0f;
     for (int b = 0; b < link::numBands; ++b) { voc[b] = median (b, false); bt[b] = median (b, true); vTop = std::max (vTop, voc[b]); }
 
-    // a band is ducked where the vocal really lives and the beat covers it; never bass / sub
+    // Analysis grid: a band clashes where the vocal really lives and the beat covers it (never
+    // bass / sub). Neighbouring analysis bands with the same verdict become one Mix fit band.
     std::map<juce::String, float> r;
-    int enabledCount = 0;
-    float masking = 0;
+    bool clash[link::numBands];
+    float mask[link::numBands];
+    int clashCount = 0;
     for (int b = 0; b < link::numBands; ++b)
     {
-        const bool on = link::bandCentres[b] >= 150.0f && voc[b] > vTop - 22.0f && bt[b] - voc[b] > -10.0f;
-        r[fitBandParamId (b)] = on ? 1.0f : 0.0f;
-        if (on) { ++enabledCount; masking += juce::jlimit (0.0f, 20.0f, bt[b] - voc[b]); }
+        clash[b] = link::bandCentres[b] >= 150.0f && voc[b] > vTop - 22.0f && bt[b] - voc[b] > -10.0f;
+        mask[b] = juce::jlimit (0.0f, 20.0f, bt[b] - voc[b]);
+        clashCount += clash[b] ? 1 : 0;
     }
-    if (enabledCount == 0)   // nothing clashes clearly: the vocal's core range
-        for (int b = 0; b < link::numBands; ++b)
-            r[fitBandParamId (b)] = link::bandCentres[b] >= 300.0f && link::bandCentres[b] <= 5000.0f ? 1.0f : 0.0f;
-    masking = enabledCount > 0 ? masking / (float) enabledCount : 6.0f;
+    if (clashCount == 0)   // nothing clashes clearly: the vocal's core range
+        for (int b = 0; b < link::numBands; ++b) clash[b] = link::bandCentres[b] >= 300.0f && link::bandCentres[b] <= 5000.0f;
+    // a single non-clashing analysis band between two clashing ones joins them (fewer, wider bands)
+    for (int b = 1; b + 1 < link::numBands; ++b)
+        if (! clash[b] && clash[b - 1] && clash[b + 1] && link::bandCentres[b] >= 150.0f) clash[b] = true;
+
+    struct Group { int first, last; bool on; };
+    std::vector<Group> groups;
+    for (int b = 0; b < link::numBands; ++b)
+        if (groups.empty() || groups.back().on != clash[b]) groups.push_back ({ b, b, clash[b] });
+        else groups.back().last = b;
+    while ((int) groups.size() > link::maxFit)   // merge the last two
+    {
+        groups[groups.size() - 2].last = groups.back().last;
+        groups.pop_back();
+    }
+    float maskSum = 0; int maskN = 0;
+    for (size_t g = 0; g < groups.size(); ++g)
+    {
+        const auto& gr = groups[g];
+        float m = 0; int cnt = 0;
+        for (int b = gr.first; b <= gr.last; ++b) { m += mask[b]; ++cnt; }
+        m /= (float) std::max (1, cnt);
+        if (gr.on) { maskSum += m; ++maskN; }
+        r[fitBandParamId ((int) g)] = gr.on ? 1.0f : 0.0f;
+        // more masking -> a bit more limit, but gently (never more than 4 dB by itself)
+        r[fitLimitParamId ((int) g)] = gr.on ? juce::jlimit (1.5f, 4.0f, 1.5f + 0.15f * m) : 3.0f;
+        if (g + 1 < groups.size())
+            r[fitXoverParamId ((int) g)] = std::sqrt (link::bandCentres[gr.last] * link::bandCentres[groups[g + 1].first]);
+    }
+    r["mf_n"] = (float) groups.size();
+    const float masking = maskN > 0 ? maskSum / (float) maskN : 6.0f;
 
     // more masking -> a bit more range and ratio, but gently (never more than 4 dB by itself)
-    r["mf_depth"] = juce::jlimit (1.5f, 4.0f, 1.5f + 0.15f * masking);
     r["mf_ratio"] = juce::jlimit (1.5f, 3.0f, 1.5f + masking / 10.0f);
     r["mf_thr"] = -4.0f;
     r["mf_atk"] = 80.0f;
     // release follows the tempo: about half a beat, so the beat is back before the next hit
     const double bpm = juce::jlimit (60.0, 200.0, lastBpm.load());
     r["mf_rel"] = (float) juce::jlimit (180.0, 700.0, 0.5 * 60000.0 / bpm);
-    r["mf_mode"] = 1.0f;
 
+    // unused bands keep sensible values
+    for (int k = (int) groups.size(); k < link::maxFit; ++k) { r[fitBandParamId (k)] = 1.0f; r[fitLimitParamId (k)] = 3.0f; }
     tunedFit = r;
     for (auto& [k, val] : r)
     {
@@ -783,6 +839,83 @@ void VocalizerProcessor::finishFitTune()
     tuneFrames.clear();
     fitTuneState = FitTune::Done;
     uiState.setProperty ("fitTune", (int) juce::Time::getMillisecondCounter(), nullptr);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Mix fit bands: add / remove / move (message thread)
+// ------------------------------------------------------------------------------------------------
+int VocalizerProcessor::getFitBandCount() const { return juce::jlimit (1, link::maxFit, juce::roundToInt (fitCountRaw->load())); }
+
+float VocalizerProcessor::getFitEdge (int index) const
+{
+    const int n = getFitBandCount();
+    if (index <= 0) return 20.0f;
+    if (index >= n) return 20000.0f;
+    return fitXoverRaw[index - 1]->load();
+}
+
+void VocalizerProcessor::setFitBandLayout (int count, const float* xo, const float* lim, const float* on)
+{
+    auto set = [this] (const juce::String& pid, float val)
+    {
+        if (auto* prm = apvts.getParameter (pid))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (val));
+            prm->endChangeGesture();
+        }
+    };
+    set ("mf_n", (float) count);
+    for (int k = 0; k < link::maxFit; ++k)
+    {
+        set (fitLimitParamId (k), lim[k]);
+        set (fitBandParamId (k), on[k]);
+        if (k < link::maxFit - 1) set (fitXoverParamId (k), xo[k]);
+    }
+}
+
+bool VocalizerProcessor::addFitBand()
+{
+    const int n = getFitBandCount();
+    if (n >= link::maxFit) return false;
+    float xo[link::maxFit - 1], lim[link::maxFit], on[link::maxFit];
+    for (int k = 0; k < link::maxFit; ++k)
+    {
+        lim[k] = fitLimitRaw[k]->load(); on[k] = fitBandRaw[k]->load();
+        if (k < link::maxFit - 1) xo[k] = fitXoverRaw[k]->load();
+    }
+    // split the widest band (in octaves) at its middle; the new half copies its settings
+    int widest = 0; float best = -1;
+    for (int k = 0; k < n; ++k)
+    {
+        const float w = std::log2 (getFitEdge (k + 1) / getFitEdge (k));
+        if (w > best) { best = w; widest = k; }
+    }
+    const float mid = std::sqrt (getFitEdge (widest) * getFitEdge (widest + 1));
+    for (int k = link::maxFit - 1; k > widest; --k) { lim[k] = lim[k - 1]; on[k] = on[k - 1]; }
+    for (int k = link::maxFit - 2; k > widest; --k) xo[k] = xo[k - 1];
+    xo[widest] = mid;
+    setFitBandLayout (n + 1, xo, lim, on);
+    return true;
+}
+
+bool VocalizerProcessor::removeFitBand (int band)
+{
+    const int n = getFitBandCount();
+    if (n <= 1 || band < 0 || band >= n) return false;
+    float xo[link::maxFit - 1], lim[link::maxFit], on[link::maxFit];
+    for (int k = 0; k < link::maxFit; ++k)
+    {
+        lim[k] = fitLimitRaw[k]->load(); on[k] = fitBandRaw[k]->load();
+        if (k < link::maxFit - 1) xo[k] = fitXoverRaw[k]->load();
+    }
+    // the neighbour takes over the removed band's range
+    const int edge = band < n - 1 ? band : band - 1;    // crossover that disappears
+    for (int k = band; k < link::maxFit - 1; ++k) { lim[k] = lim[k + 1]; on[k] = on[k + 1]; }
+    for (int k = edge; k < link::maxFit - 2; ++k) xo[k] = xo[k + 1];
+    if (n == 2) { on[0] = 1.0f; }                         // one band left = the whole beat ducks
+    setFitBandLayout (n - 1, xo, lim, on);
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------------

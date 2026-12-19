@@ -19,6 +19,9 @@ inline constexpr int maxSlots = 32;
 inline constexpr int numBands = 10;
 inline constexpr float bandCentres[numBands] = { 50.f, 100.f, 200.f, 350.f, 600.f, 1000.f, 1700.f, 2800.f, 4600.f, 8000.f };
 
+// Mix fit bands the user edits: 1..8 bands that split the whole spectrum (1 band = the whole beat)
+inline constexpr int maxFit = 8;
+
 struct Slot
 {
     std::atomic<int> used { 0 };
@@ -27,18 +30,19 @@ struct Slot
 
     // written by the vocal instance (audio thread)
     std::atomic<double> vocalStamp { 0 }; // Time::getMillisecondCounterHiRes() of the last update
-    std::array<std::atomic<float>, numBands> vocalBandDb {};   // level per band (dBFS)
-    std::array<std::atomic<float>, numBands> vocalActDb {};    // level relative to the vocal's normal level in that band
-    std::atomic<float> vocalLevelDb { -100.f };
     std::atomic<int> enabled { 0 };
-    std::atomic<int> mode { 1 };          // 0 sidechain, 1 frequency
-    std::atomic<float> depth { 3.f }, thr { -4.f }, ratio { 2.f }, atk { 40.f }, rel { 400.f };
-    std::atomic<int> bandMask { 0x3fc };  // bit per band: duck this band
+    std::atomic<int> count { 4 };                                // number of bands
+    std::array<std::atomic<float>, maxFit - 1> xover {};          // crossover frequencies (Hz)
+    std::array<std::atomic<float>, maxFit> vocalLvlDb {};         // vocal level per band (dBFS)
+    std::array<std::atomic<float>, maxFit> vocalActDb {};         // relative to the vocal's normal level
+    std::array<std::atomic<float>, maxFit> limitDb {};            // max. gain reduction per band
+    std::atomic<int> onMask { 0xfe };                             // bit per band: duck this band
+    std::atomic<float> thr { -4.f }, ratio { 2.f }, atk { 80.f }, rel { 400.f };
 
     // written by the Link instance (audio thread), shown in the vocal's UI
-    std::array<std::atomic<float>, numBands> reductionDb {};
-    std::array<std::atomic<float>, numBands> beatBandDb {};
-    std::atomic<float> broadbandDb { 0.f };
+    std::array<std::atomic<float>, maxFit> reductionDb {};        // GR per band
+    std::array<std::atomic<float>, maxFit> beatLvlDb {};
+    std::array<std::atomic<float>, numBands> beatBandDb {};       // fixed analysis grid (auto-tune)
     std::atomic<double> linkStamp { 0 };
 };
 
@@ -68,7 +72,6 @@ public:
                 s.enabled.store (0);
                 s.vocalStamp.store (0);
                 for (auto& r : s.reductionDb) r.store (0.f);
-                s.broadbandDb.store (0.f);
                 s.used.store (1);
                 return i;
             }

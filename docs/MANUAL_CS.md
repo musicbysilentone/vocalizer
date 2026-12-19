@@ -1,4 +1,4 @@
-# VOCALIZER 1.4 – Uživatelská příručka
+# VOCALIZER 1.5 – Uživatelská příručka
 
 VOCALIZER je VST3 plugin pro zpracování vokálů. Poslechne si 30 sekund samotného zpěvu,
 změří hlas a podle zvoleného stylu (Pop, R&B, Hip-hop, Rock, Acoustic) sám nastaví celý řetězec:
@@ -300,13 +300,13 @@ Viz kapitola 7.
 
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
-| Mode | Sidechain / Frequency | Frequency | přepínač | **Frequency** – uhnou jen kolidující frekvence. **Sidechain** – uhne celý beat. |
-| Range | 0–12 dB | 3 dB | knob, D | Nejvíc, o kolik smí beat v jednom pásmu uhnout. Víc to nikdy neudělá. |
-| Threshold | −30 až +6 dB | −4 dB | knob | Od jak hlasitého zpěvu se uhýbá. 0 dB = běžná hlasitost vašeho vokálu v daném pásmu (plugin si ji průběžně měří), −4 dB = uhýbá už při normálním zpěvu, kladné hodnoty = jen při hlasitých místech. |
+| Threshold | −30 až +6 dB | −4 dB | knob, D | Od jak hlasitého zpěvu se uhýbá. 0 dB = běžná hlasitost vašeho vokálu v daném pásmu (plugin si ji průběžně měří), −4 dB = uhýbá už při normálním zpěvu, kladné hodnoty = jen při hlasitých místech. |
 | Ratio | 1–10 : 1 | 2 : 1 | knob | O kolik uhne na každý dB zpěvu nad prahem (2 : 1 = o půl dB). |
 | Attack | 5–500 ms | 80 ms | knob | Jak rychle beat uhne, když začnete zpívat. |
 | Release | 30–3000 ms | 400 ms | knob | Jak rychle se beat vrátí, když přestanete. |
-| Pásma | 10 pásem, 50 Hz – 8 kHz | 50 a 100 Hz vypnuté | graf | Kliknutím na pásmo (nebo na štítek ON/VYP nad ním) ho zapnete nebo vypnete. Vypnuté pásmo se nikdy neztlumí. |
+| Pásma | 1–8 | 4 (20–150 Hz vyp., 150 Hz–1 kHz, 1–5 kHz, 5–20 kHz) | graf | Pásma dělí celé spektrum beatu. **1 pásmo = uhýbá celý beat.** |
+| Limit (u každého pásma) | 0–12 dB | 3 dB | graf | Nejvíc, o kolik smí beat v tomto pásmu uhnout (maximální GR). |
+| ON / VYP (u každého pásma) | | 20–150 Hz VYP | graf | Vypnuté pásmo se nikdy neztlumí. |
 
 ### Přidané efekty
 
@@ -350,22 +350,33 @@ Plugin na vokálu nemůže sám měnit jinou stopu, proto se Mix fit zapojuje ta
 2. V jeho okně klikněte na **Použít jako Link (stopa s beatem)**. Plugin se přepne do režimu **Link**:
    nic dalšího nezpracovává, jen uhýbá vokálu. Název Linku se převezme z názvu stopy (dá se přepsat).
 3. Ve VOCALIZERU na vokálu otevřete modul **Mix fit** a v poli **Source** vyberte tuto stopu.
-4. Pusťte přehrávání. Plugin si Mix fit **sám naladí** (viz níže). Graf ukazuje pro 10 pásem
-   fialově aktivitu vokálu a oranžově **GR** – o kolik dB se beat v tom pásmu právě ztlumil
-   (číslo dole v pásmu, tenká čára = Range). Nahoře je **GR max** přes všechna pásma.
+4. Pusťte přehrávání. Plugin si Mix fit **sám naladí** (viz níže).
+
+### Graf pásem
+
+Graf ukazuje pásma na frekvenční ose (20 Hz – 20 kHz). V každém pásmu je oranžově **GR** – o kolik
+dB se beat v tom pásmu právě ztlumil (číslo dole) – a fialově hlasitost vokálu. Nahoře je **GR max**.
+
+- **Limit:** oranžová čára s úchytem. Táhněte uvnitř pásma nahoru/dolů – čím níž, tím víc smí
+  pásmo uhnout (0–12 dB). Hodnota je pod GR („Limit 3.0“). Víc, než je Limit, pásmo nikdy neuhne.
+- **Hranice pásem:** fialové svislé čáry mezi pásmy táhněte doleva/doprava.
+- **ON / VYP** nad pásmem ho zapne nebo vypne.
+- **×** nad pásmem ho smaže; jeho rozsah převezme sousední pásmo. Poslední pásmo smazat nejde.
+- **+ Pásmo** rozdělí nejširší pásmo na dvě (max. 8 pásem).
+- **1 pásmo** pokrývá celé spektrum: beat uhýbá celý, jako klasický sidechain.
 
 ### Jak ducking funguje
 
-Mix fit je **multibandový kompresor na beatu, který řídí váš hlas**. V každém zapnutém pásmu
-porovná hlasitost vokálu s **Threshold**; co je nad prahem, ztlumí beat podle **Ratio** – rychlostí
-danou **Attack** a **Release** – a nikdy víc než **Range**.
+Mix fit je **multibandový kompresor na beatu, který řídí váš hlas**. Beat se rozdělí na pásma
+výhybkami Linkwitz-Riley 24 dB/okt (dohromady dávají přesně původní zvuk). V každém zapnutém pásmu
+plugin porovná hlasitost vokálu ve stejném pásmu s **Threshold**; co je nad prahem, ztlumí beat podle
+**Ratio**, rychlostí **Attack** a **Release** – a nikdy víc než **Limit** pásma.
 
-- Sousední pásma se překrývají; plugin to dopočítává, takže ztlumení v grafu je opravdu to, co
-  beat dostane (3 dB v několika pásmech vedle sebe dá 3 dB, ne 6).
+- Pásma se nepřekrývají, takže GR v grafu je přesně to, co beat v pásmu dostane.
 - Krátké mezery mezi slabikami se „podrží“ a změna jde přes dva vyhlazovací stupně, takže beat
   nepumpuje.
-- **Bas a sub** (50 a 100 Hz) jsou ve výchozím stavu **vypnuté** – kopák a basa drží groove.
-- Chcete ducking jemnější? Snižte **Range** nebo **Ratio**, nebo prodlužte **Attack**.
+- **Bas a sub** (20–150 Hz) jsou ve výchozím stavu **vypnuté** – kopák a basa drží groove.
+- Chcete ducking jemnější? Snižte **Limit** nebo **Ratio**, nebo prodlužte **Attack**.
 
 ### Auto-ladění
 
@@ -373,14 +384,14 @@ Když poprvé vyberete v **Source** stopu s beatem, plugin začne sám posloucha
 **Poslouchám… %**). Stačí pustit písničku – potřebuje asi **8 s**, kdy hraje vokál i beat zároveň.
 Pak nastaví:
 
-- **pásma**: zapne ta, kde vokál opravdu zní a beat ho překrývá (bas a sub nikdy),
-- **Range** a **Ratio** podle toho, jak moc beat vokál zakrývá (jemně – Range max. 4 dB),
+- **pásma**: rozdělí spektrum tam, kde se vokál s beatem tluče, a ta pásma zapne (bas a sub nikdy),
+- **Limit** každého pásma a **Ratio** podle toho, jak moc beat vokál zakrývá (jemně – Limit max. 4 dB),
 - **Release** podle tempa (asi půl doby), **Attack** 80 ms, **Threshold** −4 dB.
 
 Výsledek se ukáže jako „✓ Naladěno automaticky“ a stane se novým automatickým nastavením
 (**Vrátit na auto** se k němu vrací). Znovu naladit můžete kdykoli tlačítkem **Auto-ladění**.
 
-Všechna nastavení Mix fit (Mode, Range, Threshold, Ratio, Attack, Release, pásma) jsou v pluginu **na vokálu**
+Všechna nastavení Mix fit (Threshold, Ratio, Attack, Release, pásma, jejich hranice a Limity) jsou v pluginu **na vokálu**
 a jdou automatizovat. Link zpět na normální VOCALIZER přepnete tlačítkem **Přepnout zpět na vokál**.
 
 > **Důležité:** Mix fit funguje, když obě stopy běží ve **stejném procesu DAW**. To je výchozí
@@ -467,10 +478,10 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 | DAW plugin nevidí | Zkontrolujte složku VST3 a spusťte nové prohledání pluginů. |
 | Analýza stojí na „Čekám na zvuk“ | Spusťte přehrávání; stopa musí mít signál nad −80 dBFS. |
 | Link není v seznamu Source | Obě instance musí běžet ve stejném procesu DAW (kap. 7). Link musí být zapnutý (okno „VOCALIZER Link“). |
-| Mix fit „pumpuje“ nebo tlumí moc | Snižte **Range** nebo **Ratio**, prodlužte **Attack**/**Release**, nebo klikněte na **Auto-ladění**. |
-| Mix fit tlumí basy | Vypněte pásma 50 a 100 Hz (klik na pásmo v grafu). |
+| Mix fit „pumpuje“ nebo tlumí moc | Snižte **Limit** pásma nebo **Ratio**, prodlužte **Attack**/**Release**, nebo klikněte na **Auto-ladění**. |
+| Mix fit tlumí basy | Vypněte spodní pásmo (VYP nad ním) nebo posuňte jeho hranici výš. |
 | Nevejdou se dlaždice | Pod dlaždicemi je posuvník; řadu jde posouvat i kolečkem myši. |
-| Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Range > 0, zapnutá pásma, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
+| Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Limit > 0, zapnutá pásma, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
 | Usekává začátky/konce slov | Snižte **Gate** nebo prodlužte **Gate release**. |
 | Vokál je přimáčknutý | Snižte **Amount** kompresoru nebo **Auto amount**. |
 
@@ -479,10 +490,10 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 - VST3, 64bit; Mac univerzální (arm64 + x86_64), Windows x64.
 - Vstup mono nebo stereo, výstup stereo.
 - Latence: několik vzorků (převzorkování saturace), v režimu Link 0. DAW ji kompenzuje.
-- Mix fit: 10 pásem (50 Hz – 8 kHz), dynamický EQ na beatu (zvony Q 1,2; zisky se dopočítávají
-  přes matici překryvu, aby výsledné ztlumení odpovídalo GR); kompresorová křivka s měkkým kolenem
-  6 dB na aktivitě vokálu vůči jeho průběžně měřené běžné úrovni; držení až 250 ms, dvoustupňový
-  attack/release s omezením rychlosti; data z vokálu se předávají každý blok.
+- Mix fit: 1–8 pásem, výhybky Linkwitz-Riley 24 dB/okt s fázovou kompenzací (plochý součet);
+  kompresorová křivka s měkkým kolenem 6 dB na aktivitě vokálu vůči jeho průběžně měřené běžné úrovni
+  ve stejném pásmu; Limit (max. GR) pro každé pásmo; držení až 250 ms, dvoustupňový attack/release
+  s omezením rychlosti; data z vokálu se předávají každý blok. Auto-ladění měří na pevné mřížce 10 pásem.
 - Přidané efekty: až 8 slotů; saturace v nich používá anti-aliasing (ADAA) bez převzorkování,
   takže latence pluginu se jejich přidáním nemění.
 - Stav (parametry, analýza, preset, styl, výsledek auto-ladění Mix fit, jazyk, jednotky, pořadí řetězce, přidané efekty, režim Link a výběr Source) se ukládá s projektem.

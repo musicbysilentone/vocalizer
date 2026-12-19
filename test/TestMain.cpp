@@ -333,13 +333,25 @@ int main (int argc, char** argv)
         CHECK (duckMid < refMid - 1.0f, "Mix fit (Frequency) turns the beat down where the vocal sings");
         CHECK (std::abs (duckLow - refLow) < 0.5f, "Mix fit (Frequency) leaves the beat's low end alone");
 
-        auto modeP = voc.apvts.getParameter ("mf_mode");
-        modeP->setValueNotifyingHost (modeP->convertTo0to1 (0.0f));        // Sidechain
+        auto setP = [&] (const String& id, float val) { auto* q = voc.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (val)); };
+        // bands split the beat with a flat sum: no singing = beat unchanged in every range
+        {
+            AudioBuffer<float> silent (2, vocal.getNumSamples()); silent.clear();
+            runPair (voc, beat, silent, beatIn);                       // let the ducking from before release
+            auto split = runPair (voc, beat, silent, beatIn);
+            float worst = 0;
+            for (auto [f1, f2] : { std::pair<double, double> { 30, 90 }, { 120, 400 }, { 400, 3000 }, { 3000, 9000 } })
+                worst = std::max (worst, std::abs (bandRmsDb (split, f1, f2, 0) - bandRmsDb (ref, f1, f2, 0)));
+            std::cout << "      4 bands, vocal silent: beat changes by max " << worst << " dB\n";
+            CHECK (worst < 0.2f, "Mix fit bands add up flat (beat untouched while nobody sings)");
+        }
+        // 1 band = the whole beat ducks
+        setP ("mf_n", 1.0f); setP ("mf_e0", 1.0f);
         auto side = runPair (voc, beat, vocal, beatIn);
         const float sideLow = bandRmsDb (side, 30, 90, 0);
-        std::cout << "      sidechain mode: beat 30-90 Hz " << refLow << " -> " << sideLow << " dB\n";
-        CHECK (sideLow < refLow - 1.0f, "Mix fit (Sidechain) turns the whole beat down");
-        modeP->setValueNotifyingHost (modeP->convertTo0to1 (1.0f));
+        std::cout << "      1 band: beat 30-90 Hz " << refLow << " -> " << sideLow << " dB\n";
+        CHECK (sideLow < refLow - 1.0f, "Mix fit with 1 band turns the whole beat down");
+        setP ("mf_n", 4.0f); setP ("mf_e0", 0.0f);
 
         // smoothness: syllables (on/off every ~100 ms) must not make the beat jump in level
         {
@@ -366,7 +378,7 @@ int main (int argc, char** argv)
                     voc.processBlock (vv, midi);
                     beat.processBlock (bb, midi);
                     float r = 0;
-                    for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
+                    for (int b = 0; b < nv::link::maxFit; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
                     if (pos > 0) res.maxStep = std::max (res.maxStep, std::abs (r - prev));
                     prev = r;
                     res.maxRed = std::max (res.maxRed, r);
@@ -381,7 +393,7 @@ int main (int argc, char** argv)
                 }
                 return res;
             };
-            const float depth = voc.apvts.getRawParameterValue ("mf_depth")->load();
+            const float depth = voc.apvts.getRawParameterValue ("mf_l1")->load();
             const auto sus = run (false), syl = run (true);
             std::cout << "      ducking: max step " << syl.maxStep << " dB per 10.7 ms, max " << syl.maxRed << " dB (Range " << depth
                       << "), ripple sustained " << sus.ripple << " dB vs syllables " << syl.ripple << " dB\n";
@@ -390,14 +402,15 @@ int main (int argc, char** argv)
             CHECK (syl.ripple - sus.ripple < 0.6f, "Mix fit holds a steady level through syllables (no pumping)");
 
             // band switches: with only 1 kHz on, the low bands stay untouched
-            for (int b = 0; b < nv::link::numBands; ++b)
-                voc.apvts.getParameter (nv::fitBandParamId (b))->setValueNotifyingHost (b == 5 ? 1.0f : 0.0f);
+            for (int b = 0; b < 4; ++b) setP (nv::fitBandParamId (b), b == 2 ? 1.0f : 0.0f);
+            setP (nv::fitLimitParamId (2), 1.5f);
             run (false);
             auto& sl = nv::link::Registry::get().slot (beat.getOwnSlot());
-            std::cout << "      only 1 kHz on: GR 200 Hz " << sl.reductionDb[2].load() << ", 1 kHz " << sl.reductionDb[5].load() << " dB\n";
-            CHECK (sl.reductionDb[2].load() < 0.3f && sl.reductionDb[5].load() > 0.5f, "switched-off bands are not ducked");
-            for (int b = 0; b < nv::link::numBands; ++b)
-                voc.apvts.getParameter (nv::fitBandParamId (b))->setValueNotifyingHost (nv::link::bandCentres[b] >= 150.0f ? 1.0f : 0.0f);
+            std::cout << "      only 1-5 kHz on (Limit 1.5): GR 150-1k " << sl.reductionDb[1].load() << ", 1-5k " << sl.reductionDb[2].load() << " dB\n";
+            CHECK (sl.reductionDb[1].load() < 0.05f && sl.reductionDb[2].load() > 0.5f, "switched-off bands are not ducked");
+            CHECK (sl.reductionDb[2].load() <= 1.5f + 0.01f, "each band's Limit caps its GR");
+            for (int b = 0; b < 4; ++b) setP (nv::fitBandParamId (b), b == 0 ? 0.0f : 1.0f);
+            setP (nv::fitLimitParamId (2), 3.0f);
 
             // Attack is the user's: a slow attack ducks later
             auto* atk = voc.apvts.getParameter ("mf_atk");
@@ -420,7 +433,7 @@ int main (int argc, char** argv)
                     AudioBuffer<float> bb (b2.getArrayOfWritePointers(), 2, pos, 512);
                     voc.processBlock (vv, midi); beat.processBlock (bb, midi);
                     float r = 0;
-                    for (int b = 0; b < nv::link::numBands; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
+                    for (int b = 0; b < nv::link::maxFit; ++b) r = std::max (r, sl.reductionDb[(size_t) b].load());
                     if (r > 1.0f) return pos / sr * 1000.0;
                 }
                 return 1000.0;
@@ -456,14 +469,35 @@ int main (int argc, char** argv)
                 MessageManager::getInstance()->runDispatchLoopUntil (100);
             }
             String bands;
-            for (int b = 0; b < nv::link::numBands; ++b) bands << (voc.apvts.getRawParameterValue (nv::fitBandParamId (b))->load() > 0.5f ? "1" : "0");
-            std::cout << "      auto-tune: bands " << bands << ", Range " << voc.apvts.getRawParameterValue ("mf_depth")->load()
+            const int nb = voc.getFitBandCount();
+            float maxLim = 0;
+            for (int b = 0; b < nb; ++b)
+            {
+                const bool on = voc.apvts.getRawParameterValue (nv::fitBandParamId (b))->load() > 0.5f;
+                bands << (b > 0 ? " | " : "") << (int) voc.getFitEdge (b) << "-" << (int) voc.getFitEdge (b + 1) << (on ? " on " : " off ")
+                      << voc.apvts.getRawParameterValue (nv::fitLimitParamId (b))->load();
+                if (on) maxLim = std::max (maxLim, voc.apvts.getRawParameterValue (nv::fitLimitParamId (b))->load());
+            }
+            std::cout << "      auto-tune: " << nb << " bands: " << bands
                       << ", Ratio " << voc.apvts.getRawParameterValue ("mf_ratio")->load() << ", Release " << voc.apvts.getRawParameterValue ("mf_rel")->load() << " ms\n";
             CHECK (voc.getFitTuneState() == VocalizerProcessor::FitTune::Done && voc.isFitTuned(), "Mix fit auto-tune finishes by listening");
-            CHECK (voc.apvts.getRawParameterValue ("mf_b0")->load() < 0.5f && voc.apvts.getRawParameterValue ("mf_b1")->load() < 0.5f,
+            CHECK (voc.getFitEdge (1) >= 140.0f && voc.apvts.getRawParameterValue ("mf_e0")->load() < 0.5f,
                    "auto-tune never ducks sub and bass");
-            CHECK (voc.apvts.getRawParameterValue ("mf_depth")->load() <= 4.0f, "auto-tune keeps Range gentle (max 4 dB)");
+            CHECK (maxLim <= 4.0f, "auto-tune keeps the Limits gentle (max 4 dB)");
+
+            if (voc.isModuleEdited (nv::MixFit))
+                for (auto* d : nv::paramsOf (nv::MixFit)) std::cout << "        " << d->id << " = " << voc.apvts.getRawParameterValue (d->id)->load() << "\n";
             CHECK (! voc.isModuleEdited (nv::MixFit), "tuned values count as the automatic ones");
+
+            // bands can be added and removed: 1 .. 8
+            while (voc.getFitBandCount() < 8) voc.addFitBand();
+            CHECK (! voc.addFitBand() && voc.getFitBandCount() == 8, "max. 8 bands");
+            bool ordered = true;
+            for (int b = 0; b < 8; ++b) ordered = ordered && voc.getFitEdge (b + 1) > voc.getFitEdge (b);
+            CHECK (ordered, "added bands keep their edges in order");
+            while (voc.getFitBandCount() > 1) voc.removeFitBand (voc.getFitBandCount() / 2);
+            CHECK (! voc.removeFitBand (0) && voc.getFitBandCount() == 1 && voc.apvts.getRawParameterValue ("mf_e0")->load() > 0.5f,
+                   "min. 1 band (the whole beat), switched on");
         }
 
         // state: link mode and target survive save/load
@@ -677,6 +711,42 @@ int main (int argc, char** argv)
                 MessageManager::getInstance()->runDispatchLoopUntil (40);
             }
             snapshot (*ed, outDir.getChildFile ("ui_cz_mixfit_linked.png"));
+            // drive the Mix fit graph with the mouse: drag a crossover, drag a Limit, remove a band
+            {
+                Component* detail = nullptr;
+                std::function<void (Component&)> find = [&] (Component& c) { if (c.getComponentID() == "detail") detail = &c; for (auto* ch : c.getChildren()) find (*ch); };
+                find (*ed);
+                (void) detail->createComponentSnapshot (detail->getLocalBounds());
+                auto src = Desktop::getInstance().getMainMouseSource();
+                auto ev = [&] (Point<float> pos, Point<float> down)
+                {
+                    return MouseEvent (src, pos, ModifierKeys (ModifierKeys::leftButtonModifier), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, detail, detail,
+                                       Time::getCurrentTime(), down, Time::getCurrentTime(), 1, true);
+                };
+                auto nums = [] (const String& s) { StringArray a; a.addTokens (s, " ;", ""); a.removeEmptyStrings(); Array<float> f; for (auto& x : a) f.add (x.getFloatValue()); return f; };
+                auto get = [&] (const String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+                const auto xo = nums (detail->getProperties()["fitXo"].toString());
+                const auto cols = nums (detail->getProperties()["fitCols"].toString());
+                const float x1Before = get ("mf_x2");
+                const Point<float> xd (xo[1], cols[1] + cols[2] * 0.5f);   // second crossover (1 kHz)
+                detail->mouseDown (ev (xd, xd)); detail->mouseDrag (ev (xd.translated (40, 0), xd)); detail->mouseUp (ev (xd.translated (40, 0), xd));
+                std::cout << "      drag crossover: " << x1Before << " -> " << get ("mf_x2") << " Hz\n";
+                CHECK (get ("mf_x2") > x1Before * 1.3f, "dragging a line between bands moves the crossover");
+                (void) detail->createComponentSnapshot (detail->getLocalBounds());
+                const auto cols2 = nums (detail->getProperties()["fitCols"].toString());
+                const Point<float> ld (cols2[5], cols2[6] + cols2[7] * 0.5f);   // band 2, halfway down = 6 dB
+                detail->mouseDown (ev (ld, ld)); detail->mouseUp (ev (ld, ld));
+                std::cout << "      drag Limit in band 2: " << get ("mf_l1") << " dB\n";
+                CHECK (std::abs (get ("mf_l1") - 6.0f) < 0.3f, "dragging inside a band sets its Limit");
+                const Point<float> cd (cols2[13], cols2[14]);                     // x of band 3
+                detail->mouseDown (ev (cd, cd)); detail->mouseUp (ev (cd, cd));
+                CHECK (p.getFitBandCount() == 3, "x removes a band");
+                (void) detail->createComponentSnapshot (detail->getLocalBounds());
+                snapshot (*ed, outDir.getChildFile ("ui_cz_mixfit_edited.png"));
+                p.addFitBand();
+                for (auto* id : { "mf_x1", "mf_x2", "mf_x3", "mf_l1", "mf_l2", "mf_l3" })
+                    if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
+            }
             snapshot (*bed, outDir.getChildFile ("ui_cz_link_view.png"));
             p.editorBeingDeleted (ed.get());
             beat.editorBeingDeleted (bed.get());

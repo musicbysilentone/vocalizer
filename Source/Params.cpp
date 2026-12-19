@@ -59,22 +59,34 @@ const std::vector<ParamDef>& paramDefs()
         { "sw_double",    "Doubler",       "Doubler",             0.f,   1.f,   0.12f,  0.f,    U::Percent, Stereo, true,  false },
         { "sw_mono",      "Mono below",    "Mono below",            20.f,  300.f, 120.f,  100.f,   U::Hz,      Stereo, false, false },
 
-        { "mf_depth",     "Range",         "Range",                0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, true, true  },
-        { "mf_thr",       "Threshold",     "Threshold",          -30.f,   6.f,  -4.f,    0.f,    U::dB,      MixFit, true,  false },
+        { "mf_thr",       "Threshold",     "Threshold",          -30.f,   6.f,  -4.f,    0.f,    U::dB,      MixFit, true,  true  },
         { "mf_ratio",     "Ratio",         "Ratio",                1.f,  10.f,   2.f,    3.f,    U::Ratio,   MixFit, true,  false },
         { "mf_atk",       "Attack",        "Attack",               5.f, 500.f,  80.f,   60.f,    U::ms,      MixFit, true,  false },
         { "mf_rel",       "Release",       "Release",             30.f, 3000.f, 400.f, 400.f,    U::ms,      MixFit, true,  false },
-        { "mf_mode",      "Mode",          "Mode",                 0.f,   1.f,   1.f,    0.f,    U::FitMode, MixFit, false, false },
-        { "mf_b0",        "Band 50 Hz",    "Band 50 Hz",           0.f,   1.f,   0.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b1",        "Band 100 Hz",   "Band 100 Hz",          0.f,   1.f,   0.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b2",        "Band 200 Hz",   "Band 200 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b3",        "Band 350 Hz",   "Band 350 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b4",        "Band 600 Hz",   "Band 600 Hz",          0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b5",        "Band 1 kHz",    "Band 1 kHz",           0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b6",        "Band 1.7 kHz",  "Band 1.7 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b7",        "Band 2.8 kHz",  "Band 2.8 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b8",        "Band 4.6 kHz",  "Band 4.6 kHz",         0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
-        { "mf_b9",        "Band 8 kHz",    "Band 8 kHz",           0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_n",         "Bands",         "Bands",                1.f,   8.f,   4.f,    0.f,    U::Count,   MixFit, false, false },
+        { "mf_x1",        "Crossover 1",   "Crossover 1",        30.f, 16000.f, 150.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x2",        "Crossover 2",   "Crossover 2",        30.f, 16000.f, 1000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x3",        "Crossover 3",   "Crossover 3",        30.f, 16000.f, 5000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x4",        "Crossover 4",   "Crossover 4",        30.f, 16000.f, 8000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x5",        "Crossover 5",   "Crossover 5",        30.f, 16000.f, 10000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x6",        "Crossover 6",   "Crossover 6",        30.f, 16000.f, 12000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_x7",        "Crossover 7",   "Crossover 7",        30.f, 16000.f, 14000.f, 1000.f, U::Hz,      MixFit, false, false },
+        { "mf_l0",        "Limit 1",       "Limit 1",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l1",        "Limit 2",       "Limit 2",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l2",        "Limit 3",       "Limit 3",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l3",        "Limit 4",       "Limit 4",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l4",        "Limit 5",       "Limit 5",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l5",        "Limit 6",       "Limit 6",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l6",        "Limit 7",       "Limit 7",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_l7",        "Limit 8",       "Limit 8",             0.f,  12.f,   3.f,    0.f,    U::Reduction, MixFit, false, false },
+        { "mf_e0",        "Band 1",        "Band 1",              0.f,   1.f,   0.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e1",        "Band 2",        "Band 2",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e2",        "Band 3",        "Band 3",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e3",        "Band 4",        "Band 4",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e4",        "Band 5",        "Band 5",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e5",        "Band 6",        "Band 6",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e6",        "Band 7",        "Band 7",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
+        { "mf_e7",        "Band 8",        "Band 8",              0.f,   1.f,   1.f,    0.f,    U::OnOff,   MixFit, false, false },
     };
     return defs;
 }
@@ -126,6 +138,7 @@ juce::String formatValue (const ParamDef& d, float v)
             return v >= 1000.f ? juce::String (v / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
         case U::ms:      return v < 9.95f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms";
         case U::OnOff:   return v > 0.5f ? "On" : "Off";
+        case U::Count:   return juce::String (juce::roundToInt (v));
         case U::Q:       return "Q " + juce::String (v, v < 9.95f ? 2 : 1);
         case U::Percent: return juce::String (juce::roundToInt (v * 100.f)) + " %";
         case U::Ratio:   return juce::String (v, 1) + ":1";
@@ -138,7 +151,7 @@ juce::String formatValue (const ParamDef& d, float v)
 juce::NormalisableRange<float> rangeOf (const ParamDef& d)
 {
     juce::NormalisableRange<float> range (d.min, d.max);
-    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode || d.unit == Unit::OnOff)
+    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode || d.unit == Unit::OnOff || d.unit == Unit::Count)
         range.interval = 1.0f;
     if (d.centre > d.min && d.centre < d.max && d.unit != Unit::dB)
         range.setSkewForCentre (d.centre);
@@ -161,7 +174,9 @@ float fxToNorm (const ParamDef& d, float value)
     return r.convertTo0to1 (juce::jlimit (d.min, d.max, value));
 }
 
-juce::String fitBandParamId (int band) { return "mf_b" + juce::String (band); }
+juce::String fitBandParamId (int band) { return "mf_e" + juce::String (band); }
+juce::String fitLimitParamId (int band) { return "mf_l" + juce::String (band); }
+juce::String fitXoverParamId (int index) { return "mf_x" + juce::String (index + 1); }
 
 const PresetInfo& presetInfo (int index)
 {
@@ -353,7 +368,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Lead vocals sound best centered with a little width. Backing vocals can go wide." },
         { "Mix fit", "Makes room in the beat.",
           "Turns the beat down only where and when it clashes with your voice, so the vocal sits in the mix without being louder. Put VOCALIZER on the beat track and switch it to Link, then pick it under Source.",
-          "Works like a multiband compressor on the beat, driven by your voice. Range = most it may duck, Threshold + Ratio = how much for how loud the singing, Attack/Release = how fast. Click a band to switch it off (bass and sub are off by default). Auto-tune listens to vocal + beat and sets it all for you." },
+          "Works like a multiband compressor on the beat, driven by your voice. Threshold + Ratio = how much for how loud the singing, Attack/Release = how fast. In the graph: drag the lines between bands to move them, drag inside a band to set its Limit (the most it may duck), click ON/OFF to switch it, x removes it, + Band adds one (1 band = the whole beat, max. 8). Auto-tune listens to vocal + beat and sets it all for you." },
     };
     static const ModuleText cz[] = {
         { "Input", "Správná úroveň, žádný šum.",
@@ -382,7 +397,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Hlavní vokál zní nejlépe uprostřed s trochou šířky. Doprovodné vokály můžou jít do široka." },
         { "Mix fit", "Udělá místo v beatu.",
           "Ztlumí beat jen tam a jen tehdy, kdy se tluče s hlasem, takže vokál sedne do mixu, aniž by musel být hlasitější. Dejte VOCALIZER na stopu s beatem, přepněte ho na Link a pak ho tady vyberte v Source.",
-          "Funguje jako multibandový kompresor na beatu, který řídí váš hlas. Range = nejvíc, o kolik smí uhnout, Threshold + Ratio = o kolik při jak hlasitém zpěvu, Attack/Release = jak rychle. Kliknutím na pásmo ho vypnete (bas a sub jsou vypnuté). Auto-ladění poslechne vokál i beat a nastaví všechno samo." },
+          "Funguje jako multibandový kompresor na beatu, který řídí váš hlas. Threshold + Ratio = o kolik při jak hlasitém zpěvu, Attack/Release = jak rychle. V grafu: čáry mezi pásmy posunete tažením, tažením uvnitř pásma nastavíte jeho Limit (nejvíc, o kolik smí uhnout), ON/VYP ho zapne/vypne, x ho smaže, + Pásmo přidá další (1 pásmo = celý beat, max. 8). Auto-ladění poslechne vokál i beat a nastaví všechno samo." },
     };
     return lang == Lang::CZ ? cz[module] : en[module];
 }
@@ -506,6 +521,11 @@ juce::String tr (const char* key, Lang lang)
         { "fitTuned", "Tuned automatically", "Nalad\xc4\x9bno automaticky" },
         { "fitBandClick", "Click a band to switch it on/off", "Kliknut\xc3\xadm na p\xc3\xa1smo ho zapnete/vypnete" },
         { "bandOff", "OFF", "VYP" },
+        { "addBand", "+ Band", "+ P\xc3\xa1smo" },
+        { "addBandTip", "Splits the widest band in two (max. 8 bands)", "Rozd\xc4\x9bl\xc3\xad nej\xc5\xa1ir\xc5\xa1\xc3\xad p\xc3\xa1smo na dv\xc4\x9b (max. 8 p\xc3\xa1sem)" },
+        { "wholeBeat", "1 band = the whole beat ducks", "1 p\xc3\xa1smo = uh\xc3\xbd" "b\xc3\xa1 cel\xc3\xbd beat" },
+        { "limit", "Limit", "Limit" },
+        { "fitDragHint", "Drag lines = band edges \xc2\xb7 drag in a band = Limit", "T\xc3\xa1hn\xc4\x9bte \xc4\x8d\xc3\xa1ry = hranice \xc2\xb7 t\xc3\xa1hn\xc4\x9bte v p\xc3\xa1smu = Limit" },
         { "qHint", "Alt/Option + drag = Q", "Alt/Option + tažení = Q" },
         { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
     };

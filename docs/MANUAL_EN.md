@@ -1,4 +1,4 @@
-# VOCALIZER 1.4 – User Manual
+# VOCALIZER 1.5 – User Manual
 
 VOCALIZER is a VST3 vocal processing plugin. It listens to 30 seconds of solo vocals, measures
 the voice and, following the style you pick (Pop, R&B, Hip-hop, Rock, Acoustic), sets up the whole
@@ -297,13 +297,13 @@ See section 7.
 
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
-| Mode | Sidechain / Frequency | Frequency | switch | **Frequency** – only the clashing frequencies duck. **Sidechain** – the whole beat ducks. |
-| Range | 0–12 dB | 3 dB | knob, T | The most the beat may duck in a band. It never does more. |
-| Threshold | −30 to +6 dB | −4 dB | knob | How loud the singing must be to duck. 0 dB = your vocal's normal level in that band (measured continuously), −4 dB = ducks at normal singing, positive = only on loud parts. |
+| Threshold | −30 to +6 dB | −4 dB | knob, T | How loud the singing must be to duck. 0 dB = your vocal's normal level in that band (measured continuously), −4 dB = ducks at normal singing, positive = only on loud parts. |
 | Ratio | 1–10 : 1 | 2 : 1 | knob | How much it ducks per dB of singing above the threshold (2 : 1 = half a dB). |
 | Attack | 5–500 ms | 80 ms | knob | How fast the beat ducks when you start singing. |
 | Release | 30–3000 ms | 400 ms | knob | How fast the beat comes back when you stop. |
-| Bands | 10 bands, 50 Hz – 8 kHz | 50 and 100 Hz off | graph | Click a band (or its ON/OFF tag) to switch it. A switched-off band is never ducked. |
+| Bands | 1–8 | 4 (20–150 Hz off, 150 Hz–1 kHz, 1–5 kHz, 5–20 kHz) | graph | The bands split the beat's whole spectrum. **1 band = the whole beat ducks.** |
+| Limit (per band) | 0–12 dB | 3 dB | graph | The most the beat may duck in this band (maximum GR). |
+| ON / OFF (per band) | | 20–150 Hz OFF | graph | A switched-off band is never ducked. |
 
 ### Added effects
 
@@ -347,22 +347,35 @@ A plugin on the vocal cannot change another track by itself, so Mix fit is set u
 2. Click **Use as Link (beat track)** in its window. It switches to **Link** mode: it does nothing
    else but make room for the vocal. The Link takes the track's name (you can rename it).
 3. In the vocal's VOCALIZER open **Mix fit** and pick that track under **Source**.
-4. Press play. The plugin **tunes Mix fit by itself** (see below). The graph shows, for 10 bands,
-   the vocal's activity (purple) and the **GR** – how many dB the beat is turned down in that band
-   right now (orange, number at the bottom, thin line = Range). **GR max** above is the largest.
+4. Press play. The plugin **tunes Mix fit by itself** (see below).
+
+### The band graph
+
+The graph shows the bands on a frequency axis (20 Hz – 20 kHz). Each band shows the **GR** in orange
+– how many dB the beat is turned down there right now (number at the bottom) – and the vocal's level
+in purple. **GR max** above is the largest.
+
+- **Limit:** the orange line with a handle. Drag inside a band up/down – the lower, the more the
+  band may duck (0–12 dB). The value is under the GR ("Limit 3.0"). A band never ducks more.
+- **Band edges:** drag the purple vertical lines between bands left/right.
+- **ON / OFF** above a band switches it.
+- **×** above a band removes it; the neighbouring band takes over its range. The last band can't be removed.
+- **+ Band** splits the widest band in two (max. 8 bands).
+- **1 band** covers the whole spectrum: the whole beat ducks, like a classic sidechain.
 
 ### How the ducking works
 
-Mix fit is a **multiband compressor on the beat, driven by your voice**. In every band that is on,
-it compares the vocal's level with **Threshold**; whatever is above ducks the beat by **Ratio**, at
-the speed of **Attack** and **Release**, and never more than **Range**.
+Mix fit is a **multiband compressor on the beat, driven by your voice**. The beat is split into the
+bands with Linkwitz-Riley 24 dB/oct crossovers (together they give exactly the original sound). In
+every band that is on, the plugin compares the vocal's level in the same band with **Threshold**;
+whatever is above ducks the beat by **Ratio**, at the speed of **Attack** and **Release**, and never
+more than the band's **Limit**.
 
-- Neighbouring bands overlap; the plugin accounts for that, so the GR in the graph is what the beat
-  really gets (3 dB in several adjacent bands gives 3 dB, not 6).
+- The bands don't overlap, so the GR in the graph is exactly what the beat gets in that band.
 - Short gaps between syllables are held and the gain goes through two smoothing stages, so the
   beat doesn't pump.
-- **Bass and sub** (50 and 100 Hz) are **off** by default – kick and bass keep the groove.
-- Want gentler ducking? Lower **Range** or **Ratio**, or lengthen **Attack**.
+- **Bass and sub** (20–150 Hz) are **off** by default – kick and bass keep the groove.
+- Want gentler ducking? Lower the **Limit** or **Ratio**, or lengthen **Attack**.
 
 ### Auto-tune
 
@@ -370,14 +383,14 @@ The first time you pick a beat track under **Source**, the plugin starts listeni
 button shows **Listening… %**). Just play the song – it needs about **8 s** of vocal and beat playing
 together. Then it sets:
 
-- **bands**: on where the vocal really lives and the beat covers it (never bass or sub),
-- **Range** and **Ratio** from how much the beat masks the vocal (gently – Range max. 4 dB),
+- **bands**: splits the spectrum where the vocal and the beat clash and switches those on (never bass or sub),
+- each band's **Limit** and the **Ratio** from how much the beat masks the vocal (gently – Limit max. 4 dB),
 - **Release** from the tempo (about half a beat), **Attack** 80 ms, **Threshold** −4 dB.
 
 The result shows "✓ Tuned automatically" and becomes the new automatic setting (**Reset to auto**
 goes back to it). Re-tune any time with the **Auto-tune** button.
 
-All Mix fit settings (Mode, Range, Threshold, Ratio, Attack, Release, bands) live in the plugin **on the vocal**
+All Mix fit settings (Threshold, Ratio, Attack, Release, the bands, their edges and Limits) live in the plugin **on the vocal**
 and can be automated. Turn the Link back into a normal VOCALIZER with **Switch back to vocal mode**.
 
 > **Important:** Mix fit works when both tracks run in the **same DAW process** – the default in
@@ -465,10 +478,10 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 | DAW doesn't list the plugin | Check the VST3 folder and rescan plugins. |
 | Analysis stuck on "Waiting for audio" | Press play; the track must have signal above −80 dBFS. |
 | The Link is not under Source | Both instances must run in the same DAW process (section 7); the Link must be on (window "VOCALIZER Link"). |
-| Mix fit pumps or ducks too much | Lower **Range** or **Ratio**, lengthen **Attack**/**Release**, or click **Auto-tune**. |
-| Mix fit ducks the bass | Switch off the 50 and 100 Hz bands (click them in the graph). |
+| Mix fit pumps or ducks too much | Lower a band's **Limit** or the **Ratio**, lengthen **Attack**/**Release**, or click **Auto-tune**. |
+| Mix fit ducks the bass | Switch off the lowest band (OFF above it) or move its edge up. |
 | The tiles don't fit | There is a scrollbar under the tiles; the mouse wheel scrolls the row too. |
-| Mix fit does nothing | Check the Mix fit switch on its tile, Range > 0, bands switched on, and that both the beat and the vocal play. The green line above the graph shows the status. |
+| Mix fit does nothing | Check the Mix fit switch on its tile, Limit > 0, bands switched on, and that both the beat and the vocal play. The green line above the graph shows the status. |
 | Word starts/ends get cut | Lower **Gate** or raise **Gate release**. |
 | Vocal sounds squashed | Lower the compressor **Amount** or **Auto amount**. |
 
@@ -477,10 +490,11 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 - VST3, 64-bit; Mac universal (arm64 + x86_64), Windows x64.
 - Mono or stereo in, stereo out.
 - Latency: a few samples (saturation oversampling), 0 in Link mode; compensated by the DAW.
-- Mix fit: 10 bands (50 Hz – 8 kHz), dynamic EQ on the beat (bells at Q 1.2; gains solved through
-  the overlap matrix so the resulting dip matches the GR); compressor curve with a 6 dB soft knee on
-  the vocal's activity relative to its continuously measured normal level; hold up to 250 ms,
-  two-stage attack/release with a rate limit; the vocal data is passed every block.
+- Mix fit: 1–8 bands, Linkwitz-Riley 24 dB/oct crossovers with phase compensation (flat sum);
+  compressor curve with a 6 dB soft knee on the vocal's activity relative to its continuously measured
+  normal level in the same band; a Limit (max. GR) per band; hold up to 250 ms, two-stage
+  attack/release with a rate limit; the vocal data is passed every block. Auto-tune measures on a fixed
+  10-band grid.
 - Added effects: up to 8 slots; their saturation uses anti-aliasing (ADAA) without oversampling,
   so adding them doesn't change the plugin's latency.
 - State (parameters, analysis, preset, style, Mix fit auto-tune result, language, units, chain order, added effects, Link mode and Source) is saved with the project.

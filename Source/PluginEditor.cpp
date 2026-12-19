@@ -677,6 +677,11 @@ public:
         fitAutoBtn.getProperties().set ("fontSize", 12.0);
         fitAutoBtn.onClick = [this] { p.startFitTune(); repaint(); };
         addChildComponent (fitAutoBtn);
+        addBandBtn.getProperties().set ("style", "ghost");
+        addBandBtn.getProperties().set ("fontSize", 12.0);
+        addBandBtn.setColour (TextButton::textColourOffId, col::accentLt);
+        addBandBtn.onClick = [this] { p.addFitBand(); repaint(); };
+        addChildComponent (addBandBtn);
     }
 
     void rebuild (int newItem, bool advanced, Lang l)
@@ -694,7 +699,8 @@ public:
         if (slot < 0)
         {
             for (auto* d : paramsOf (module))
-                if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode && d->unit != Unit::OnOff)
+                if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode && d->unit != Unit::OnOff && d->unit != Unit::Count
+                    && ! String (d->id).startsWith ("mf_x") && ! String (d->id).startsWith ("mf_l"))
                     { shown.push_back (d); shownIds.push_back (d->id); }
         }
         else
@@ -726,12 +732,14 @@ public:
         }
 
         if (module == Sat)    segment = std::make_unique<ParamSegment> (p, "st_type", std::initializer_list<const char*> { "Tube", "Overdrive" });
-        if (module == MixFit) segment = std::make_unique<ParamSegment> (p, "mf_mode", std::initializer_list<const char*> { "Sidechain", "Frequency" });
         if (fxType == FxSat)  segment = std::make_unique<ParamSegment> (p, slotParamId (slot, 1), std::initializer_list<const char*> { "Tube", "Overdrive" });
         if (segment) addAndMakeVisible (*segment);
         sourceBox.setVisible (module == MixFit);
         fitAutoBtn.setVisible (module == MixFit);
         fitAutoBtn.setTooltip (tr ("fitAutoTip", lang));
+        addBandBtn.setVisible (module == MixFit);
+        addBandBtn.setButtonText (tr ("addBand", lang));
+        addBandBtn.setTooltip (tr ("addBandTip", lang));
         if (module == MixFit) refreshSources (true);
 
         auto makeBig = [this] (const ParamDef* d, const String& pid, float resetTo)
@@ -777,7 +785,13 @@ public:
         }
         if (segment && ++slowTick % 10 == 0) segment->sync();
         if (module == MixFit && slowTick % 15 == 0) refreshSources (false);
-        if (module == MixFit) fitAutoBtn.setVisible (p.getLinkTargetSlot() >= 0);
+        if (module == MixFit)
+        {
+            const bool linked = p.getLinkTargetSlot() >= 0;
+            fitAutoBtn.setVisible (linked);
+            addBandBtn.setVisible (linked);
+            addBandBtn.setEnabled (p.getFitBandCount() < link::maxFit);
+        }
     }
 
     void paint (Graphics& g) override
@@ -855,10 +869,11 @@ public:
 
         const int count = (int) sliders.size();
         const bool twoRows = adv && count > 9;
-        visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, twoRows ? 190.0f : 210.0f);
+        visual = Rectangle<float> ((float) pad, 58, (float) w - 2 * pad, module == MixFit ? 262.0f : twoRows ? 190.0f : 210.0f);
         if (bigKnob)
             bigKnob->setBounds ((int) visual.getCentreX() - 170, (int) visual.getCentreY() - 65, 130, 130);
         fitAutoBtn.setBounds ((int) visual.getRight() - 20 - 150, (int) visual.getY() + 12, 150, 26);
+        addBandBtn.setBounds (fitAutoBtn.getX() - 10 - 100, fitAutoBtn.getY(), 100, 26);
 
         const int top = (int) visual.getBottom() + 14;
         if (adv)
@@ -885,9 +900,16 @@ public:
     {
         if (module == MixFit)
         {
-            bool over = false;
-            for (auto& r : bandRects) over = over || r.contains (e.position);
-            setMouseCursor (over ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+            const int nb = p.getFitBandCount();
+            auto cur = MouseCursor::NormalCursor;
+            for (int b = 0; b < nb; ++b)
+            {
+                if (pillRects[(size_t) b].contains (e.position) || (nb > 1 && closeRects[(size_t) b].contains (e.position))) cur = MouseCursor::PointingHandCursor;
+                else if (colRects[(size_t) b].contains (e.position)) cur = MouseCursor::UpDownResizeCursor;
+            }
+            for (int i = 0; i + 1 < nb; ++i)
+                if (std::abs (e.position.x - xoX[(size_t) i]) < 6 && fitArea.contains (e.position)) cur = MouseCursor::LeftRightResizeCursor;
+            setMouseCursor (cur);
             return;
         }
         const int n = hitNode (e.position);
@@ -900,16 +922,38 @@ public:
     {
         if (module == MixFit)
         {
-            for (int b = 0; b < link::numBands; ++b)
-                if (bandRects[(size_t) b].contains (e.position))
+            fitDrag = 0;
+            const int nb = p.getFitBandCount();
+            for (int b = 0; b < nb; ++b)
+            {
+                if (closeRects[(size_t) b].contains (e.position) && nb > 1) { p.removeFitBand (b); repaint(); return; }
+                if (pillRects[(size_t) b].contains (e.position))
+                {
                     if (auto* prm = p.apvts.getParameter (fitBandParamId (b)))
                     {
                         prm->beginChangeGesture();
                         prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
                         prm->endChangeGesture();
-                        repaint();
-                        return;
                     }
+                    repaint();
+                    return;
+                }
+            }
+            for (int i = 0; i + 1 < nb; ++i)       // crossover lines
+                if (std::abs (e.position.x - xoX[(size_t) i]) < 6 && fitArea.contains (e.position))
+                {
+                    fitDrag = 1; fitDragIndex = i;
+                    if (auto* prm = p.apvts.getParameter (fitXoverParamId (i))) prm->beginChangeGesture();
+                    return;
+                }
+            for (int b = 0; b < nb; ++b)           // inside a band: its Limit
+                if (colRects[(size_t) b].contains (e.position))
+                {
+                    fitDrag = 2; fitDragIndex = b;
+                    if (auto* prm = p.apvts.getParameter (fitLimitParamId (b))) prm->beginChangeGesture();
+                    mouseDrag (e);
+                    return;
+                }
             return;
         }
         dragNode = hitNode (e.position);
@@ -923,6 +967,25 @@ public:
 
     void mouseDrag (const MouseEvent& e) override
     {
+        if (module == MixFit)
+        {
+            if (fitDrag == 1)
+            {
+                const int i = fitDragIndex;
+                const float lo = p.getFitEdge (i) * 1.25f, hi = p.getFitEdge (i + 2) / 1.25f;
+                const float f = jlimit (std::max (30.0f, lo), std::min (16000.0f, hi), fitFreqAt (e.position.x));
+                if (auto* prm = p.apvts.getParameter (fitXoverParamId (i))) prm->setValueNotifyingHost (prm->convertTo0to1 (f));
+            }
+            else if (fitDrag == 2)
+            {
+                const auto& c = colRects[(size_t) fitDragIndex];
+                const float lim = jlimit (0.0f, 12.0f, (e.position.y - c.getY()) / c.getHeight() * fitScale);
+                if (auto* prm = p.apvts.getParameter (fitLimitParamId (fitDragIndex)))
+                    prm->setValueNotifyingHost (prm->convertTo0to1 (std::round (lim * 10.0f) / 10.0f));
+            }
+            repaint();
+            return;
+        }
         if (dragNode < 0) return;
         const bool alt = e.mods.isAltDown();
         if (alt != altMode) anchor (e);       // switching mode mid-drag continues from where the point is
@@ -949,6 +1012,13 @@ public:
 
     void mouseUp (const MouseEvent&) override
     {
+        if (module == MixFit && fitDrag != 0)
+        {
+            const String pid = fitDrag == 1 ? fitXoverParamId (fitDragIndex) : fitLimitParamId (fitDragIndex);
+            if (auto* prm = p.apvts.getParameter (pid)) prm->endChangeGesture();
+            fitDrag = 0;
+            return;
+        }
         if (dragNode >= 0)
             for (auto* np : { &dragNodeData.x, &dragNodeData.y, &dragNodeData.q })
                 if (np->valid()) if (auto* prm = p.apvts.getParameter (np->pid)) prm->endChangeGesture();
@@ -1466,7 +1536,7 @@ private:
         auto* sl = linked ? &link::Registry::get().slot (slot) : nullptr;
         const bool beatAlive = sl != nullptr && juce::Time::getMillisecondCounterHiRes() - sl->linkStamp.load() < 500.0;
 
-        if (! linked) bandRects = {};
+        if (! linked) { pillRects = {}; closeRects = {}; colRects = {}; xoX = {}; }
         if (! linked)
         {
             g.setFont (sans (15.0f, true)); g.setColour (col::text);
@@ -1485,11 +1555,12 @@ private:
             if (fitAutoBtn.getButtonText() != btn) fitAutoBtn.setButtonText (btn);
         }
 
-        const bool freqMode = get ("mf_mode") > 0.5f;
-        const float bandW = v.getWidth() / (float) link::numBands;
-        const float barTop = v.getY() + 66, barH = v.getHeight() - 96;
-        const float range = std::max (1.0f, get ("mf_depth"));
-        const float scaleDb = std::max (6.0f, std::ceil (range / 3.0f) * 3.0f);
+        // bands on a log frequency axis; every band spans from one crossover to the next
+        const int nb = p.getFitBandCount();
+        fitArea = Rectangle<float> (v.getX(), v.getY() + 60, v.getWidth(), v.getHeight() - 78);
+        fitScale = 12.0f;
+        auto xOf = [&] (float f) { return fitArea.getX() + fitArea.getWidth() * std::log10 (jlimit (20.0f, 20000.0f, f) / 20.0f) / 3.0f; };
+        auto hz = [] (float f) { return f >= 995.f ? String (f / 1000.f, f >= 9950.f ? 0 : 1) + "k" : String (roundToInt (f)); };
 
         g.setFont (sans (12.0f)); g.setColour (beatAlive ? col::green : col::muted);
         g.drawText ((beatAlive ? tr ("fitReceiving", lang) + ": " : tr ("fitNoSignal", lang) + ": ") + p.getLinkTargetName(),
@@ -1497,65 +1568,114 @@ private:
         {
             const auto st = p.getFitTuneState();
             String sub = st == VocalizerProcessor::FitTune::Listening ? tr ("fitWaitPlay", lang)
-                       : p.isFitTuned() ? u8 ("\xe2\x9c\x93 ") + tr ("fitTuned", lang) : tr ("fitBandClick", lang);
+                       : nb == 1 ? tr ("wholeBeat", lang)
+                       : p.isFitTuned() ? u8 ("\xe2\x9c\x93 ") + tr ("fitTuned", lang) : tr ("fitDragHint", lang);
             g.setFont (sans (11.5f)); g.setColour (st == VocalizerProcessor::FitTune::Listening ? col::amber : col::muted);
             g.drawText (sub, v.withTrimmedTop (20).withHeight (16), Justification::centredLeft);
         }
 
         float total = 0;
-        for (int b = 0; b < link::numBands; ++b)
+        pillRects = {}; closeRects = {}; colRects = {};
+        for (int b = 0; b < nb; ++b)
         {
-            const float f = link::bandCentres[b];
+            const float lo = p.getFitEdge (b), hi = p.getFitEdge (b + 1);
             const bool on = get (fitBandParamId (b).toRawUTF8()) > 0.5f;
-            auto colR = Rectangle<float> (v.getX() + b * bandW + 5, barTop, bandW - 10, barH);
-            bandRects[(size_t) b] = colR.withTrimmedTop (-22).withTrimmedBottom (-16);
+            const float lim = get (fitLimitParamId (b).toRawUTF8());
+            auto colR = Rectangle<float> (xOf (lo) + 2, fitArea.getY(), xOf (hi) - xOf (lo) - 4, fitArea.getHeight());
+            colRects[(size_t) b] = colR;
             g.setColour (on ? col::panel : col::bg.brighter (0.015f));
             g.fillRoundedRectangle (colR, 4);
             g.setColour (on ? col::border : col::borderDim);
             g.drawRoundedRectangle (colR, 4, 1.0f);
 
-            // on/off pill above the band
-            auto pill = Rectangle<float> (colR.getCentreX() - 18, colR.getY() - 20, 36, 15);
+            // on/off pill + remove (x) above the band
+            const float cx = colR.getCentreX();
+            const bool narrow = colR.getWidth() < 64;
+            auto pill = Rectangle<float> (cx - 18 - (nb > 1 && ! narrow ? 10 : 0), colR.getY() - 20, 36, 15);
+            pillRects[(size_t) b] = pill.expanded (2);
             g.setColour (on ? col::accent : col::bg);
             g.fillRoundedRectangle (pill, 7.5f);
             g.setColour (on ? col::accent : col::border);
             g.drawRoundedRectangle (pill, 7.5f, 1.0f);
             g.setFont (sans (9.5f, true)); g.setColour (on ? col::text : col::muted);
             g.drawText (on ? String ("ON") : tr ("bandOff", lang), pill, Justification::centred);
+            if (nb > 1)
+            {
+                auto x = narrow ? Rectangle<float> (cx - 7, colR.getY() + 4, 14, 14) : Rectangle<float> (pill.getRight() + 5, pill.getY(), 15, 15);
+                closeRects[(size_t) b] = x.expanded (2);
+                g.setColour (col::muted);
+                g.drawLine (x.getX() + 4, x.getY() + 4, x.getRight() - 4, x.getBottom() - 4, 1.4f);
+                g.drawLine (x.getRight() - 4, x.getY() + 4, x.getX() + 4, x.getBottom() - 4, 1.4f);
+            }
 
             // vocal activity (bottom-up, purple, thin)
-            const float act = on ? jlimit (0.0f, 1.0f, (p.chain.fitBandDb[(size_t) b].load() + 70.0f) / 60.0f) : 0.0f;
-            g.setColour (col::accent.withAlpha (0.45f));
-            g.fillRoundedRectangle (colR.withTrimmedTop (colR.getHeight() * (1.0f - act)).withTrimmedLeft (colR.getWidth() * 0.62f).reduced (2, 0), 2);
+            const float act = on ? jlimit (0.0f, 1.0f, (p.chain.fitULvlDb[(size_t) b].load() + 70.0f) / 60.0f) : 0.0f;
+            g.setColour (col::accent.withAlpha (0.4f));
+            g.fillRoundedRectangle (colR.withTrimmedTop (colR.getHeight() * (1.0f - act)).withTrimmedLeft (colR.getWidth() * 0.72f).reduced (2, 0), 2);
 
-            // gain reduction of the beat in this band (top-down, orange) + number
-            const float red = ! on || ! beatAlive ? 0.0f : freqMode ? sl->reductionDb[(size_t) b].load() : sl->broadbandDb.load();
+            // GR (top-down, orange) under the Limit handle
+            const float red = ! on || ! beatAlive ? 0.0f : sl->reductionDb[(size_t) b].load();
             redSmooth[b] += 0.35f * (red - redSmooth[b]);
             total = std::max (total, redSmooth[b]);
+            const float grW = colR.getWidth() * (colR.getWidth() > 50 ? 0.62f : 0.7f);
             g.setColour (cutColour.withAlpha (on ? 0.85f : 0.3f));
-            g.fillRoundedRectangle (colR.withHeight (colR.getHeight() * jlimit (0.0f, 1.0f, redSmooth[b] / scaleDb)).withTrimmedRight (colR.getWidth() * 0.42f).reduced (2, 0), 2);
-            // range line
-            g.setColour (cutColour.withAlpha (0.35f));
-            g.drawHorizontalLine ((int) (colR.getY() + colR.getHeight() * range / scaleDb), colR.getX() + 2, colR.getRight() - 2);
+            g.fillRoundedRectangle (Rectangle<float> (colR.getX() + 3, colR.getY() + 2, grW - 6, (colR.getHeight() - 4) * jlimit (0.0f, 1.0f, redSmooth[b] / fitScale)), 2);
+            // Limit: a handle line you drag up/down
+            const float ly = colR.getY() + colR.getHeight() * jlimit (0.0f, 1.0f, lim / fitScale);
+            g.setColour (on ? cutColour : cutColour.withAlpha (0.35f));
+            g.drawLine (colR.getX() + 3, ly, colR.getRight() - 3, ly, fitDrag == 2 && fitDragIndex == b ? 2.5f : 1.6f);
+            g.fillRoundedRectangle (cx - 10, ly - 3, 20, 6, 3);
 
             g.setFont (mono (10.0f)); g.setColour (on ? col::text : col::muted);
-            g.drawText (redSmooth[b] > 0.05f ? String::fromUTF8 ("\xe2\x88\x92") + String (redSmooth[b], 1) : String ("0.0"),
-                        Rectangle<float> (colR.getX(), colR.getBottom() - 16, colR.getWidth(), 12), Justification::centred);
+            const auto txt = Rectangle<float> (colR.getX() - 6, colR.getBottom() - 30, colR.getWidth() + 12, 12);
+            g.drawText (redSmooth[b] > 0.05f ? String::fromUTF8 ("\xe2\x88\x92") + String (redSmooth[b], 1) : String ("0.0"), txt, Justification::centred);
+            g.setColour (cutColour.withAlpha (on ? 0.9f : 0.4f));
+            g.drawText ((colR.getWidth() > 54 ? tr ("limit", lang) + " " : String()) + String (lim, 1), txt.translated (0, 13), Justification::centred);
             g.setColour (col::muted);
-            g.drawText (f >= 1000.f ? String (f / 1000.f, f >= 2000.f ? 1 : 1) + "k" : String (roundToInt (f)),
-                        Rectangle<float> (colR.getX() - 4, colR.getBottom() + 3, colR.getWidth() + 8, 12), Justification::centred);
+            g.drawFittedText (nb == 1 ? String ("20 Hz - 20 kHz") : hz (lo) + "-" + hz (hi),
+                              Rectangle<int> ((int) colR.getX() - 4, (int) colR.getBottom() + 3, (int) colR.getWidth() + 8, 12), Justification::centred, 1, 0.7f);
+        }
+        // crossover handles
+        xoX = {};
+        for (int i = 0; i + 1 < nb; ++i)
+        {
+            const float x = xOf (p.getFitEdge (i + 1));
+            xoX[(size_t) i] = x;
+            const bool act = fitDrag == 1 && fitDragIndex == i;
+            g.setColour (act ? col::accentLt : col::accent.withAlpha (0.7f));
+            g.fillRoundedRectangle (x - (act ? 2.0f : 1.5f), fitArea.getY() - 2, act ? 4.0f : 3.0f, fitArea.getHeight() + 4, 1.5f);
+            g.fillRoundedRectangle (x - 4, fitArea.getCentreY() - 10, 8, 20, 3);
+            if (act)
+            {
+                g.setFont (mono (10.5f)); g.setColour (col::accentLt);
+                g.drawText (hz (p.getFitEdge (i + 1)) + " Hz", Rectangle<float> (x - 40, fitArea.getY() - 36, 80, 14), Justification::centred);
+            }
+        }
+        {   // positions for the test harness (drives the graph like a mouse)
+            String t;
+            for (int b = 0; b < nb; ++b) t << colRects[(size_t) b].getCentreX() << " " << colRects[(size_t) b].getY() << " " << colRects[(size_t) b].getHeight()
+                                           << " " << closeRects[(size_t) b].getCentreX() << " " << closeRects[(size_t) b].getCentreY() << ";";
+            getProperties().set ("fitCols", t);
+            String xs;
+            for (int i = 0; i + 1 < nb; ++i) xs << xoX[(size_t) i] << ";";
+            getProperties().set ("fitXo", xs);
         }
         // legend + total GR
         g.setFont (sans (11.5f));
         const float ly = v.getY();
-        float lx = v.getCentreX() - 150;
+        float lx = v.getCentreX() - 190;
         g.setColour (cutColour); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
         g.setColour (col::muted); g.drawText ("GR " + tr ("beatDucked", lang), Rectangle<float> (lx + 18, ly, 150, 18), Justification::centredLeft);
         lx += 160;
         g.setColour (col::accent.withAlpha (0.7f)); g.fillRect (lx, ly + 5, 12.0f, 8.0f);
         g.setColour (col::muted); g.drawText (tr ("vocalBands", lang), Rectangle<float> (lx + 18, ly, 90, 18), Justification::centredLeft);
         g.setFont (mono (11.0f)); g.setColour (total > 0.05f ? cutColour : col::muted);
-        g.drawText ("GR max " + String::fromUTF8 ("\xe2\x88\x92") + String (total, 1) + " dB", Rectangle<float> (v.getCentreX() - 150, ly + 18, 200, 16), Justification::centredLeft);
+        g.drawText ("GR max " + String::fromUTF8 ("\xe2\x88\x92") + String (total, 1) + " dB", Rectangle<float> (v.getCentreX() - 190, ly + 18, 200, 16), Justification::centredLeft);
+    }
+
+    float fitFreqAt (float x) const
+    {
+        return 20.0f * std::pow (10.0f, 3.0f * jlimit (0.0f, 1.0f, (x - fitArea.getX()) / fitArea.getWidth()));
     }
 
     // ---------- Mix fit source list ----------
@@ -1612,9 +1732,13 @@ private:
     const ParamDef* bigDef = nullptr;
     String bigId;
     std::vector<NodeData> nodes;
-    float inSmooth = 0, gateSmooth = 1, grSmooth = 0, redSmooth[link::numBands] {};
-    std::array<Rectangle<float>, link::numBands> bandRects {};
-    TextButton fitAutoBtn;
+    float inSmooth = 0, gateSmooth = 1, grSmooth = 0, redSmooth[link::maxFit] {};
+    std::array<Rectangle<float>, link::maxFit> pillRects {}, closeRects {}, colRects {};
+    std::array<float, link::maxFit - 1> xoX {};
+    Rectangle<float> fitArea;
+    float fitScale = 12.0f;
+    int fitDrag = 0, fitDragIndex = -1;   // 1 = crossover, 2 = limit
+    TextButton fitAutoBtn, addBandBtn;
 
     // spectrum analyser
     static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
@@ -2021,19 +2145,21 @@ public:
         // how much each band of this track is turned down
         auto meters = Rectangle<float> (x, sy + 40, w, panel.getBottom() - sy - 140);
         g.setColour (col::bg); g.fillRoundedRectangle (meters, 8);
-        const float bw = meters.getWidth() / (float) link::numBands;
-        for (int b = 0; b < link::numBands; ++b)
+        const int nb = idx >= 0 ? jlimit (1, link::maxFit, link::Registry::get().slot (idx).count.load()) : 1;
+        const float bw = meters.getWidth() / (float) nb;
+        for (int b = 0; b < nb; ++b)
         {
-            const float red = idx >= 0 ? std::max (link::Registry::get().slot (idx).reductionDb[(size_t) b].load(),
-                                                   link::Registry::get().slot (idx).broadbandDb.load()) : 0.0f;
+            const float red = idx >= 0 ? link::Registry::get().slot (idx).reductionDb[(size_t) b].load() : 0.0f;
             sm[b] += 0.3f * (red - sm[b]);
             auto c = Rectangle<float> (meters.getX() + b * bw + 10, meters.getY() + 14, bw - 20, meters.getHeight() - 44);
             g.setColour (col::panel); g.fillRoundedRectangle (c, 4);
             g.setColour (Colour (0xfffb923c).withAlpha (0.85f));
             g.fillRoundedRectangle (c.withHeight (c.getHeight() * jlimit (0.0f, 1.0f, sm[b] / 12.0f)), 4);
             g.setFont (mono (10.0f)); g.setColour (col::muted);
-            const float f = link::bandCentres[b];
-            g.drawText (f >= 1000.f ? String (f / 1000.f, 1) + "k" : String (roundToInt (f)), Rectangle<float> (c.getX(), c.getBottom() + 6, c.getWidth(), 12), Justification::centred);
+            auto hz = [] (float f) { return f >= 1000.f ? String (f / 1000.f, 1) + "k" : String (roundToInt (f)); };
+            const float lo = b == 0 ? 20.0f : link::Registry::get().slot (idx).xover[(size_t) b - 1].load();
+            const float hi = b == nb - 1 ? 20000.0f : link::Registry::get().slot (idx).xover[(size_t) b].load();
+            g.drawText (nb == 1 ? String ("20-20k") : hz (lo) + "-" + hz (hi), Rectangle<float> (c.getX() - 6, c.getBottom() + 6, c.getWidth() + 12, 12), Justification::centred);
             if (sm[b] > 0.3f)
             {
                 g.setColour (col::text);
@@ -2058,7 +2184,7 @@ private:
     Rectangle<float> panel;
     TextEditor name;
     TextButton back;
-    float sm[link::numBands] {};
+    float sm[link::maxFit] {};
 };
 
 // ------------------------------------------------------------------------------------------------
