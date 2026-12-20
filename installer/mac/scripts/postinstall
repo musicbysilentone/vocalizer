@@ -1,0 +1,12 @@
+#!/bin/bash
+# VOCALIZER postinstall: the plugin now lives in /Library/Audio/Plug-Ins/VST3.
+# Remove an older copy in the user's own plug-in folder (installed by the zip script), so the DAW
+# does not see two VOCALIZERs, and make sure nothing is quarantined.
+USER_NAME=$(stat -f%Su /dev/console 2>/dev/null)
+if [ -n "$USER_NAME" ] && [ "$USER_NAME" != "root" ]; then
+  USER_HOME=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+  OLD="$USER_HOME/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3"
+  if [ -n "$USER_HOME" ] && [ -d "$OLD" ]; then rm -rf "$OLD"; fi
+fi
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3" 2>/dev/null || true
+exit 0

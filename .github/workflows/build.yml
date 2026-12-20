@@ -54,11 +54,56 @@ jobs:
           fi
           ls -la dist
 
+      # ---- one-click installers: .pkg (macOS Installer) and Setup.exe (Inno Setup) ----
+      - name: Build installer (macOS .pkg)
+        if: runner.os == 'macOS'
+        run: |
+          VERSION=$(sed -nE 's/^project\(VOCALIZER VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          bash installer/mac/build_pkg.sh build/VOCALIZER_artefacts/Release/VST3/VOCALIZER.vst3 "$VERSION" dist
+
+      - name: Test installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3"       # an old per-user copy must be cleaned up
+          sudo installer -pkg dist/*-macOS-Installer.pkg -target /
+          test -x /Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3/Contents/MacOS/VOCALIZER
+          codesign --verify --deep /Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
+          test ! -e "$HOME/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3"
+          echo "installer OK"
+
+      - name: Build installer (Windows Setup.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(VOCALIZER VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DVERSION=$version" "/DSRC=$PWD\build\VOCALIZER_artefacts\Release\VST3\VOCALIZER.vst3" "/DDOCS=$PWD\docs" "/DOUT=$PWD\dist" installer\windows\vocalizer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist
+
+      - name: Test installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-Windows-Setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $dll = "${env:CommonProgramFiles}\VST3\VOCALIZER.vst3\Contents\x86_64-win\VOCALIZER.vst3"
+          if (-not (Test-Path $dll)) { Write-Error "plugin not installed"; exit 1 }
+          $un = Get-ChildItem "${env:ProgramFiles}\silenTone\VOCALIZER\unins*.exe" | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "${env:CommonProgramFiles}\VST3\VOCALIZER.vst3") { Write-Error "uninstall left the plugin"; exit 1 }
+          Write-Host "installer + uninstaller OK"
+
       - name: Upload
         uses: actions/upload-artifact@v5
         with:
           name: VOCALIZER-VST3-${{ matrix.name }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.pkg
+            dist/*.exe
 
   release:
     # Runs after every successful build of main (or a v* tag). Creates the GitHub Release for the
@@ -98,7 +143,7 @@ jobs:
           NOTES="docs/release-notes/v${VERSION}.md"
           [ -f "$NOTES" ] || NOTES="CHANGELOG.md"
           ls -la dist
-          gh release create "v$VERSION" dist/*.zip \
+          gh release create "v$VERSION" dist/*.pkg dist/*.exe dist/*.zip \
             --target "$GITHUB_SHA" \
             --title "VOCALIZER $VERSION" \
             --notes-file "$NOTES"

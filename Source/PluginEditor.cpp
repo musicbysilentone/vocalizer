@@ -70,13 +70,20 @@ static void checkForUpdateOnce()
                #else
                 const String want ("Windows");
                #endif
+                // prefer the one-click installer (.pkg / Setup.exe), else the zip
                 if (auto* assets = json["assets"].getArray())
                     for (auto& asset : *assets)
-                        if (asset["name"].toString().contains (want))
+                    {
+                        const auto name = asset["name"].toString();
+                        if (! name.contains (want)) continue;
+                        const bool installer = name.endsWithIgnoreCase (".pkg") || name.endsWithIgnoreCase (".exe");
+                        const bool haveInstaller = info.assetName.endsWithIgnoreCase (".pkg") || info.assetName.endsWithIgnoreCase (".exe");
+                        if (installer || (! haveInstaller && info.assetName.isEmpty()))
                         {
                             info.assetUrl = asset["browser_download_url"].toString();
-                            info.assetName = asset["name"].toString();
+                            info.assetName = name;
                         }
+                    }
             }
         }
         MessageManager::callAsync ([info] { sessionUpdate() = info; updateCheckState() = 2; });
@@ -2485,7 +2492,12 @@ private:
                         safe->updateBtn.setButtonText ("UPDATE");
                         safe->updateBtn.setEnabled (true);
                     }
-                    if (ok && target.existsAsFile()) target.revealToUser();
+                    if (ok && target.existsAsFile())
+                    {
+                        // an installer opens right away; a zip is shown in the Downloads folder
+                        if (target.hasFileExtension ("pkg;exe")) { if (! target.startAsProcess()) target.revealToUser(); }
+                        else target.revealToUser();
+                    }
                     else URL (info.pageUrl).launchInDefaultBrowser();
                 });
             });

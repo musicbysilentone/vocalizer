@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0 – 2026-12-20
+
+### Novinky / New
+- **Instalátory na jeden dvojklik / One-click installers:** `VOCALIZER-<verze>-macOS-Installer.pkg`
+  (průvodce macOS, plugin do `/Library/Audio/Plug-Ins/VST3`, starou kopii v uživatelské složce smaže)
+  a `VOCALIZER-<verze>-Windows-Setup.exe` (průvodce CZ/EN, odinstalace v Nastavení → Aplikace).
+  macOS Installer package and a Windows setup wizard (CZ/EN, with uninstaller).
+- **UPDATE stáhne instalátor a rovnou ho otevře.** / UPDATE downloads the installer and opens it.
+- GitHub instalátory při každém vydání sám nainstaluje a ověří (Windows i odinstaluje).
+  CI installs and checks both installers on every release.
+
 ## 1.5.0 – 2026-12-20
 
 ### Novinky / New

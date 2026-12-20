@@ -11,17 +11,21 @@ configures the whole chain. [English manual →](docs/MANUAL_EN.md)*
 
 ## Stažení a instalace
 
-Hotové soubory jsou na stránce **[Releases](../../releases)**. Zavřete DAW, rozbalte zip a spusťte instalátor:
+Hotové soubory jsou na stránce **[Releases](../../releases)**. Zavřete DAW a spusťte instalátor dvojklikem:
 
-| Systém | Soubor | Instalace |
-|---|---|---|
-| macOS 10.13+ (Apple Silicon i Intel) | `VOCALIZER-<verze>-macOS-VST3.zip` | pravým tlačítkem `install_mac.command` → Otevřít |
-| Windows 10 / 11 (64bit) | `VOCALIZER-<verze>-Windows-VST3.zip` | dvojklik na `Install-VOCALIZER.bat` |
+| Systém | Soubor |
+|---|---|
+| macOS 10.13+ (Apple Silicon i Intel) | `VOCALIZER-<verze>-macOS-Installer.pkg` |
+| Windows 10 / 11 (64bit) | `VOCALIZER-<verze>-Windows-Setup.exe` |
+
+Instalátory zatím nejsou podepsané u Applu / Microsoftu: macOS je poprvé povolí v *Nastavení systému →
+Soukromí a zabezpečení → Přesto otevřít*, Windows v *Další informace → Přesto spustit*
+([podrobně v příručce](docs/MANUAL_CS.md#2-instalace)). Na Releases je i zip pro ruční instalaci.
 
 Pak v DAW spusťte nové prohledání pluginů.
 
 **Aktualizace:** od verze 1.2 plugin sám zjistí novou verzi a ukáže v hlavičce tlačítko **UPDATE**,
-které stáhne zip do složky Stažené soubory.
+které stáhne instalátor a otevře ho.
 
 ## Funkce
 
