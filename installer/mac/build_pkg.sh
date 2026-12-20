@@ -11,7 +11,12 @@ ditto "$VST3" "$ROOT/VOCALIZER.vst3"
 
 # the bundle must always go to /Library/Audio/Plug-Ins/VST3, never "relocated" to an old copy elsewhere
 pkgbuild --analyze --root "$WORK/root" "$WORK/component.plist"
-/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$WORK/component.plist"
+# (pkgbuild may not list a .vst3 as a bundle at all - then there is nothing to relocate)
+i=0
+while /usr/libexec/PlistBuddy -c "Print :$i" "$WORK/component.plist" > /dev/null 2>&1; do
+  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$WORK/component.plist"
+  i=$((i + 1))
+done
 pkgbuild --root "$WORK/root" --component-plist "$WORK/component.plist" \
          --identifier com.silentone.vocalizer.vst3 --version "$VERSION" \
          --install-location / --scripts "$HERE/scripts" "$WORK/vocalizer-vst3.pkg"
