@@ -14,7 +14,8 @@ pkgbuild --analyze --root "$WORK/root" "$WORK/component.plist"
 # (pkgbuild may not list a .vst3 as a bundle at all - then there is nothing to relocate)
 i=0
 while /usr/libexec/PlistBuddy -c "Print :$i" "$WORK/component.plist" > /dev/null 2>&1; do
-  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$WORK/component.plist"
+  /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" "$WORK/component.plist" > /dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" "$WORK/component.plist"
   i=$((i + 1))
 done
 pkgbuild --root "$WORK/root" --component-plist "$WORK/component.plist" \
