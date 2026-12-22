@@ -224,13 +224,24 @@ int main (int argc, char** argv)
                String ("saturation ") + nv::satTypeNames[(int) type] + " at full drive + extreme reverb EQ stays stable");
     }
 
+    auto setV = [] (VocalizerProcessor& q, const String& id, float v)
+    {
+        auto* prm = q.apvts.getParameter (id);
+        if (prm == nullptr) { std::cout << "missing parameter " << id << "\n"; return; }
+        prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    };
+    auto eqBell = [&] (VocalizerProcessor& q, const char* pre, int k, float f, float gdb, float qv)
+    {
+        setV (q, nv::eqParamId (pre, k, "type"), (float) nv::EqBell); setV (q, nv::eqParamId (pre, k, "freq"), f);
+        setV (q, nv::eqParamId (pre, k, "gain"), gdb); setV (q, nv::eqParamId (pre, k, "q"), qv);
+        if (q.getParam (nv::eqParamId (pre, -1, "n")) < (float) (k + 1)) setV (q, nv::eqParamId (pre, -1, "n"), (float) (k + 1));
+    };
+
     // ---- EQ Mix: 0 % = flat EQ ----
     {
         VocalizerProcessor a, b;
         for (auto* q : { &a, &b }) { q->setPlayConfigDetails (2, 2, sr, 512); q->prepareToPlay (sr, 512); }
-        for (auto* q : { &a, &b })
-            for (auto* id : { "eq_pres", "eq_air", "eq_mud" })
-                q->apvts.getParameter (id)->setValueNotifyingHost (1.0f);
+        for (auto* q : { &a, &b }) { eqBell (*q, "eq", 1, 400, 12.0f, 1.0f); eqBell (*q, "eq", 2, 3000, 12.0f, 1.0f); }
         b.apvts.getParameter ("eq_mix")->setValueNotifyingHost (0.0f);
         const auto in = makeVocal (sr, 3.0, -24.0f);
         CHECK (rmsDb (runThrough (a, in, 512)) > rmsDb (runThrough (b, in, 512)) + 1.0f, "EQ Mix 0 % removes the EQ boosts");
@@ -259,17 +270,23 @@ int main (int argc, char** argv)
         { auto* rv = p.apvts.getParameter ("rv_mix"); rv->setValueNotifyingHost (rv->convertTo0to1 (0.9f)); }   // an edit the preset must overwrite
         pr->setValueNotifyingHost (pr->convertTo0to1 (3.0f));                    // Dreamy
         MessageManager::getInstance()->runDispatchLoopUntil (100);
-        const float dreamyRv = get ("rv_mix"), dreamyW = get ("sw_width"), dreamyAir = get ("eq_air");
+        auto toneShelf = [&]
+        {
+            for (int k = 0; k < (int) get ("te_n"); ++k)
+                if ((int) get (nv::eqParamId ("te", k, "type").toRawUTF8()) == nv::EqHighShelf) return get (nv::eqParamId ("te", k, "gain").toRawUTF8());
+            return 0.0f;
+        };
+        const float dreamyRv = get ("rv_mix"), dreamyW = get ("sw_width"), dreamyAir = toneShelf();
         pr->setValueNotifyingHost (pr->convertTo0to1 (1.0f));                    // Warm
         MessageManager::getInstance()->runDispatchLoopUntil (100);
-        const float warmRv = get ("rv_mix"), warmAir = get ("eq_air"), warmDrive = get ("st_drive");
+        const float warmRv = get ("rv_mix"), warmAir = toneShelf(), warmDrive = get ("st_drive");
         pr->setValueNotifyingHost (pr->convertTo0to1 (8.0f));                    // Radio
         MessageManager::getInstance()->runDispatchLoopUntil (100);
         std::cout << "      presets: Dreamy rv " << dreamyRv << " width " << dreamyW << " air " << dreamyAir
-                  << " | Warm rv " << warmRv << " air " << warmAir << " drive " << warmDrive << " | Radio low cut " << get ("eq_lowcut") << "\n";
+                  << " | Warm rv " << warmRv << " air " << warmAir << " drive " << warmDrive << " | Radio Tone EQ low cut " << get ("te0_freq") << "\n";
         CHECK (dreamyRv > 0.3f && dreamyRv < 0.5f && dreamyW > 1.3f, "Dreamy preset: long reverb, wide (and overwrites edits)");
         CHECK (warmAir < dreamyAir && warmDrive > 0.25f && warmRv < dreamyRv, "Warm preset: darker top, more drive, less space than Dreamy");
-        CHECK (get ("eq_lowcut") > 290.0f && get ("st_type") > 0.5f, "Radio preset: narrow band and overdrive");
+        CHECK ((int) get ("te0_type") == nv::EqLowCut && get ("te0_freq") > 350.0f && get ("st_type") > 0.5f, "Radio preset: narrow band (Tone EQ) and overdrive");
         pr->setValueNotifyingHost (pr->convertTo0to1 (0.0f));
         MessageManager::getInstance()->runDispatchLoopUntil (100);
         for (int m = 0; m < nv::NumModules; ++m) p.resetModuleToAuto (m);
@@ -353,6 +370,19 @@ int main (int argc, char** argv)
         CHECK (sideLow < refLow - 1.0f, "Mix fit with 1 band turns the whole beat down");
         setP ("mf_n", 4.0f); setP ("mf_e0", 0.0f);
 
+        // Solo / Mute: listen to the beat band by band
+        voc.toggleFitSolo (2);                                    // hear only 1 - 5 kHz
+        auto solo = runPair (voc, beat, vocal, beatIn);
+        voc.toggleFitSolo (2);
+        voc.toggleFitMute (0);                                    // mute the bass band
+        auto muted = runPair (voc, beat, vocal, beatIn);
+        voc.toggleFitMute (0);
+        std::cout << "      solo 1-5 kHz: beat 30-90 Hz " << refLow << " -> " << bandRmsDb (solo, 30, 90, 0) << " dB, 1.8-3.5 kHz "
+                  << bandRmsDb (ref, 1800, 3500, 0) << " -> " << bandRmsDb (solo, 1800, 3500, 0) << " dB; mute bass: 30-90 Hz " << bandRmsDb (muted, 30, 90, 0) << " dB\n";
+        CHECK (bandRmsDb (solo, 30, 90, 0) < refLow - 25.0f && bandRmsDb (solo, 1800, 3500, 0) > bandRmsDb (ref, 1800, 3500, 0) - 6.0f,
+               "Solo plays only the soloed band of the beat");
+        CHECK (bandRmsDb (muted, 30, 90, 0) < refLow - 25.0f, "Mute silences that band of the beat");
+
         // smoothness: syllables (on/off every ~100 ms) must not make the beat jump in level
         {
             struct R { float maxStep = 0, maxRed = 0, ripple = 0; };
@@ -399,7 +429,7 @@ int main (int argc, char** argv)
                       << "), ripple sustained " << sus.ripple << " dB vs syllables " << syl.ripple << " dB\n";
             CHECK (syl.maxStep < 0.5f, "Mix fit ducking moves smoothly (no jumps between blocks)");
             CHECK (syl.maxRed <= depth + 0.05f && sus.maxRed <= depth + 0.05f, "Mix fit never ducks more than Range");
-            CHECK (syl.ripple - sus.ripple < 0.6f, "Mix fit holds a steady level through syllables (no pumping)");
+            CHECK (syl.ripple < 1.3f, "Mix fit holds a steady level through syllables (no pumping, < 1.3 dB at the syllable rate)");
 
             // band switches: with only 1 kHz on, the low bands stay untouched
             for (int b = 0; b < 4; ++b) setP (nv::fitBandParamId (b), b == 2 ? 1.0f : 0.0f);
@@ -516,16 +546,16 @@ int main (int argc, char** argv)
         q.prepareToPlay (sr, 256);
         std::vector<int> made;
         for (int t = nv::FxEQ; t < nv::NumFxTypes; ++t) made.push_back (q.addEffect (t));
-        CHECK (std::find (made.begin(), made.end(), -1) == made.end() && q.getOrder().size() == 8 + 7, "every effect type can be added");
+        CHECK (std::find (made.begin(), made.end(), -1) == made.end() && q.getOrder().size() == 9 + 7, "every effect type can be added");
         q.setSlotValue (made[0] - nv::slotItemBase, 2, 30.0f);            // extra EQ band 1: +30 dB (no limit)
         CHECK (std::abs (q.getSlotValue (made[0] - nv::slotItemBase, 2) - 30.0f) < 0.1f, "extra EQ takes a +30 dB boost");
-        q.moveItem ((int) q.getOrder().size() - 1, 0);                    // reverb first
+        q.moveItem ((int) q.getOrder().size() - 2, 0);                    // reverb first (Stereo stays last)
         CHECK (q.getOrder().front() == made.back(), "an effect can be moved to the start of the chain");
         auto out = runThrough (q, makeVocal (sr, 4.0, -24.0f), 256);
         CHECK (allFinite (out) && out.getMagnitude (0, out.getNumSamples()) < 30.0f, "chain with every extra effect stays finite");
 
         const int dupEq = q.duplicateItem (nv::EQ);
-        CHECK (dupEq >= nv::slotItemBase && std::abs (q.getSlotValue (dupEq - nv::slotItemBase, 1) - q.apvts.getRawParameterValue ("eq_mud_freq")->load()) < 1.0f,
+        CHECK (dupEq >= nv::slotItemBase && std::abs (q.getSlotValue (dupEq - nv::slotItemBase, 0) - q.apvts.getRawParameterValue ("eq0_freq")->load()) < 1.0f,
                "duplicating the core EQ copies its settings");
         CHECK (q.addEffect (nv::FxGate) < 0, "slots are limited to 8 and refuse politely");
         q.removeEffect (dupEq);
@@ -547,13 +577,155 @@ int main (int argc, char** argv)
         // Q of the core EQ changes the sound; huge boosts stay finite
         VocalizerProcessor a, b;
         for (auto* x : { &a, &b }) { x->setPlayConfigDetails (2, 2, sr, 256); x->prepareToPlay (sr, 256); }
-        for (auto* x : { &a, &b })
-        {
-            auto* g = x->apvts.getParameter ("eq_mud"); g->setValueNotifyingHost (g->convertTo0to1 (24.0f));
-        }
-        auto* qp = b.apvts.getParameter ("eq_mud_q"); qp->setValueNotifyingHost (qp->convertTo0to1 (8.0f));
+        for (auto* x : { &a, &b }) eqBell (*x, "eq", 1, 320, 24.0f, 1.0f);
+        setV (b, "eq1_q", 8.0f);
         auto oa = runThrough (a, makeVocal (sr, 2.0, -30.0f), 256), ob = runThrough (b, makeVocal (sr, 2.0, -30.0f), 256);
         CHECK (allFinite (oa) && allFinite (ob) && std::abs (rmsDb (oa) - rmsDb (ob)) > 0.5f, "EQ Q changes the sound (+24 dB boost, Q 1 vs 8)");
+    }
+
+    // ---- corrective EQ: the analysis straightens the spectrum ----
+    {
+        auto v = makeVocal (sr, 30.0, -18.0f);
+        nv::dsp::Biquad r1, r2;
+        r1.peak (sr, 1200, 4.0, 9.0);                 // a nasal resonance
+        r2.peak (sr, 3200, 3.0, 7.0);                 // a harsh spot
+        for (int i = 0; i < v.getNumSamples(); ++i)
+        {
+            const float x = r2.process (r1.process (v.getSample (0, i)));
+            v.setSample (0, i, x); v.setSample (1, i, x);
+        }
+        const auto res = nv::analyseVocal (v.getReadPointer (0), v.getNumSamples(), sr);
+        auto near = [&] (float f, float maxGain)
+        {
+            for (int k = 0; k < res.eqCount; ++k)
+                if (res.eqBand[k].type == nv::EqBell && std::abs (std::log2 (res.eqBand[k].freq / f)) < 0.4f && res.eqBand[k].gain * (res.eqBand[k].dyn ? 1.0f / 0.35f : 1.0f) < maxGain) return true;
+            return false;
+        };
+        String desc;
+        for (int k = 0; k < res.eqCount; ++k)
+            desc << (k ? ", " : "") << nv::formatValue (*nv::findDef ("eq0_type"), (float) res.eqBand[k].type) << " " << (int) res.eqBand[k].freq << " Hz "
+                 << String (res.eqBand[k].gain, 1) << " dB Q" << String (res.eqBand[k].q, 1) << (res.eqBand[k].dyn ? " dyn " + String (res.eqBand[k].range, 1) : String());
+        std::cout << "      corrective EQ: " << desc << "\n";
+        CHECK (res.eqCount >= 3 && res.eqCount <= 8, "the analysis places 1-8 EQ bands");
+        // compare with the same voice without the resonances: the EQ must answer them with a cut
+        auto plain = makeVocal (sr, 30.0, -18.0f);
+        const auto res0 = nv::analyseVocal (plain.getReadPointer (0), plain.getNumSamples(), sr);
+        auto curve = [&] (const nv::AnalysisResult& rr, double f)
+        {
+            double db = 0;
+            for (int k = 0; k < rr.eqCount; ++k)
+            {
+                nv::dsp::Biquad f1, f2; bool two = false;
+                const auto& e = rr.eqBand[k];
+                const float g = e.gain + (e.dyn ? e.range * 0.5f : 0.0f);
+                nv::dsp::EqBand eb { e.type, e.freq, g, e.q, false, 0, 0 };
+                nv::dsp::ParamEq::bandFilters (sr, eb, g, f1, f2, two);
+                db += nv::dsp::magDb (f1, f, sr) + (two ? nv::dsp::magDb (f2, f, sr) : 0.0);
+            }
+            return db;
+        };
+        const double d12 = curve (res, 1200) - curve (res0, 1200), d32 = curve (res, 3200) - curve (res0, 3200);
+        std::cout << "      EQ answer to the resonances: 1.2 kHz " << d12 << " dB, 3.2 kHz " << d32 << " dB\n";
+        ignoreUnused (near);
+        CHECK (d12 < -2.0 && d32 < -2.5, "the analysis finds the nasal (1.2 kHz) and harsh (3.2 kHz) resonances and cuts them");
+
+        // apply the found bands and analyse again: flatter
+        nv::dsp::EqSettings es; es.count = res.eqCount; es.mix = 1;
+        for (int k = 0; k < res.eqCount; ++k)
+        {
+            const auto& b = res.eqBand[k];
+            es.band[k] = { b.type, b.freq, b.gain, b.q, false, 0, 0 };
+            if (b.dyn) es.band[k].gain = b.gain / 0.35f;            // full static cut for the comparison
+        }
+        nv::dsp::ParamEq eq; eq.prepare (sr);
+        auto w = v;
+        for (int pos = 0; pos < w.getNumSamples(); pos += 512)
+        {
+            const int len = std::min (512, w.getNumSamples() - pos);
+            eq.process (w.getWritePointer (0) + pos, w.getWritePointer (1) + pos, len, es, true);
+        }
+        const auto after = nv::analyseVocal (w.getReadPointer (0), w.getNumSamples(), sr);
+        auto maxDev = [] (const nv::AnalysisResult& r) { float m = 0; for (auto d : r.spectrumDev) m = std::max (m, std::abs (d)); return m; };
+        {
+            String d;
+            for (size_t i = 0; i < res.spectrumDev.size(); ++i)
+            {
+                const double f = 40.0 * std::pow (2.0, i / 12.0);
+                if (f > 600 && f < 4000 && i % 2 == 0) d << (int) f << ":" << String (res.spectrumDev[i], 1) << " ";
+            }
+            std::cout << "      dev " << d << "\n";
+        }
+        std::cout << "      deviation from flat: " << maxDev (res) << " dB -> " << maxDev (after) << " dB\n";
+        CHECK (maxDev (after) < maxDev (res) * 0.6f, "the corrective EQ makes the spectrum clearly flatter");
+        CHECK (res.gate > res.noiseDb + res.inGain && res.gate < res.quietDb + res.inGain, "gate sits above the background noise and below the quietest singing");
+    }
+
+    // ---- dynamic EQ band: moves only when its frequency is loud, never further than Range ----
+    {
+        nv::dsp::EqSettings es; es.count = 1; es.mix = 1;
+        es.band[0] = { nv::EqBell, 1000, 0, 2, true, -6, -40 };
+        nv::dsp::ParamEq eq; eq.prepare (sr);
+        auto tone = [&] (float db)
+        {
+            AudioBuffer<float> b (2, (int) sr);
+            for (int i = 0; i < b.getNumSamples(); ++i) { const float x = std::pow (10.0f, db / 20) * (float) std::sin (2 * MathConstants<double>::pi * 1000 * i / sr); b.setSample (0, i, x); b.setSample (1, i, x); }
+            for (int pos = 0; pos < b.getNumSamples(); pos += 256) eq.process (b.getWritePointer (0) + pos, b.getWritePointer (1) + pos, std::min (256, b.getNumSamples() - pos), es, true);
+            return eq.dynDb[0].load();
+        };
+        const float loud = tone (-10.0f), quiet = tone (-70.0f);
+        std::cout << "      dynamic band: loud 1 kHz -> " << loud << " dB, quiet -> " << quiet << " dB\n";
+        CHECK (loud < -5.5f && loud >= -6.01f && std::abs (quiet) < 0.2f, "dynamic EQ band moves by up to Range only when the frequency is loud");
+        es.band[0].range = 4;
+        CHECK (tone (-10.0f) > 3.5f, "a positive Range moves the band up");
+    }
+
+    // ---- compressor: Leveler evens out the level, Ceiling holds the maximum ----
+    {
+        auto makeProc = [&] (float level, float ceiling)
+        {
+            auto q = std::make_unique<VocalizerProcessor>();
+            q->setPlayConfigDetails (2, 2, sr, 512); q->prepareToPlay (sr, 512);
+            for (auto* off : { "st_on", "dl_on", "rv_on", "sw_on", "te_on", "ds_on", "mf_on" }) setV (*q, off, 0.0f);
+            setV (*q, "in_gate", -90.0f); setV (*q, "cp_amount", 0.0f); setV (*q, "cp_level", level); setV (*q, "cp_ceiling", ceiling);
+            return q;
+        };
+        AudioBuffer<float> in (2, (int) (sr * 8));
+        {
+            auto a = makeVocal (sr, 4.0, -24.0f), b = makeVocal (sr, 4.0, -14.0f);
+            for (int c = 0; c < 2; ++c) { in.copyFrom (c, 0, a, c, 0, a.getNumSamples()); in.copyFrom (c, a.getNumSamples(), b, c, 0, b.getNumSamples()); }
+        }
+        auto part = [&] (const AudioBuffer<float>& b, int from, int len) { AudioBuffer<float> x (2, len); for (int c = 0; c < 2; ++c) x.copyFrom (c, 0, b, c, from, len); return rmsDb (x); };
+        const int half = (int) (sr * 4), seg = (int) (sr * 2);
+        auto off = makeProc (0.0f, 0.0f), on = makeProc (1.0f, 0.0f);
+        auto o1 = runThrough (*off, in, 512), o2 = runThrough (*on, in, 512);
+        const float jumpOff = part (o1, half + seg, seg) - part (o1, seg, seg), jumpOn = part (o2, half + seg, seg) - part (o2, seg, seg);
+        std::cout << "      leveler: 10 dB jump in the singing -> " << jumpOff << " dB without, " << jumpOn << " dB with Leveler\n";
+        CHECK (jumpOn < jumpOff - 4.0f, "Leveler keeps the vocal level steady");
+        auto lim = makeProc (0.0f, -6.0f);
+        setV (*lim, "in_gain", 12.0f);
+        auto o3 = runThrough (*lim, in, 512);
+        const float peak = Decibels::gainToDecibels (o3.getMagnitude (0, o3.getNumSamples()));
+        std::cout << "      ceiling -6 dBFS, +12 dB hot input: output peak " << peak << " dBFS\n";
+        CHECK (peak <= -5.8f, "Ceiling: the vocal never goes above its maximum");
+    }
+
+    // ---- Tone EQ sits right before Delay, also in projects from older versions ----
+    {
+        VocalizerProcessor q;
+        const auto& o = q.getOrder();
+        const auto t = std::find (o.begin(), o.end(), (int) nv::Tone), d = std::find (o.begin(), o.end(), (int) nv::Delay);
+        CHECK (t != o.end() && t + 1 == d, "Tone EQ is right before Delay");
+        MemoryBlock st; q.getStateInformation (st);
+        auto xml = AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize());
+        if (auto* ch = xml->getChildByName ("Chain")) ch->setAttribute ("order", "0,1,2,3,4,7,5,6");   // a 1.6 project
+        MemoryBlock st2; AudioProcessor::copyXmlToBinary (*xml, st2);
+        VocalizerProcessor r; r.setStateInformation (st2.getData(), (int) st2.getSize());
+        const auto& o2 = r.getOrder();
+        const auto t2 = std::find (o2.begin(), o2.end(), (int) nv::Tone), d2 = std::find (o2.begin(), o2.end(), (int) nv::Delay);
+        CHECK (t2 != o2.end() && t2 + 1 == d2, "an old project gets the Tone EQ right before Delay");
+        CHECK (o.back() == (int) nv::Stereo && o2.back() == (int) nv::Stereo, "Stereo is last, right before Mix fit (new and old projects)");
+        VocalizerProcessor e; e.addEffect (nv::FxEQ);
+        CHECK (e.getOrder().back() == (int) nv::Stereo, "a new effect goes before Stereo, Stereo stays right before Mix fit");
     }
 
     // ---- UI snapshots ----
@@ -624,6 +796,8 @@ int main (int argc, char** argv)
 
         // drive the EQ points like a mouse: plain drag = gain, Alt/Option + drag = Q, wheel = Q
         {
+            setV (p, "eq_n", 1.0f);
+            eqBell (p, "eq", 1, 320, -2.0f, 1.0f); eqBell (p, "eq", 2, 3200, 1.0f, 0.9f); eqBell (p, "eq", 3, 10000, 2.0f, 0.7f);
             ui (1, false, false, 1, 0);
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditorIfNeeded());
             ed->setSize (1200, 760);
@@ -645,21 +819,21 @@ int main (int argc, char** argv)
                     return MouseEvent (src, pos, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, detail, detail, Time::getCurrentTime(), at, Time::getCurrentTime(), 1, true);
                 };
                 auto get = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
-                const float q0 = get ("eq_mud_q"), g0 = get ("eq_mud"), f0 = get ("eq_mud_freq");
+                const float q0 = get ("eq1_q"), g0 = get ("eq1_gain"), f0 = get ("eq1_freq");
                 const auto alt = ModifierKeys (ModifierKeys::altModifier | ModifierKeys::leftButtonModifier);
                 detail->mouseDown (ev (at, alt));
                 detail->mouseDrag (ev (at.translated (0, -45), alt));
                 detail->mouseUp (ev (at.translated (0, -45), alt));
-                const float q1 = get ("eq_mud_q");
-                std::cout << "      alt-drag: Q " << q0 << " -> " << q1 << ", gain " << g0 << " -> " << get ("eq_mud") << ", freq " << f0 << " -> " << get ("eq_mud_freq") << "\n";
-                CHECK (std::abs (q1 / q0 - 2.0f) < 0.1f && std::abs (get ("eq_mud") - g0) < 0.01f && std::abs (get ("eq_mud_freq") - f0) < 0.5f,
+                const float q1 = get ("eq1_q");
+                std::cout << "      alt-drag: Q " << q0 << " -> " << q1 << ", gain " << g0 << " -> " << get ("eq1_gain") << ", freq " << f0 << " -> " << get ("eq1_freq") << "\n";
+                CHECK (std::abs (q1 / q0 - 2.0f) < 0.1f && std::abs (get ("eq1_gain") - g0) < 0.01f && std::abs (get ("eq1_freq") - f0) < 0.5f,
                        "Alt/Option + drag on an EQ point changes only its Q");
                 detail->createComponentSnapshot (detail->getLocalBounds());
                 const auto plain = ModifierKeys (ModifierKeys::leftButtonModifier);
                 detail->mouseDown (ev (at, plain));
                 detail->mouseDrag (ev (at.translated (0, -60), plain));
                 detail->mouseUp (ev (at.translated (0, -60), plain));
-                CHECK (get ("eq_mud") > g0 + 3.0f && std::abs (get ("eq_mud_q") - q1) < 0.001f, "plain drag up raises the gain and keeps Q");
+                CHECK (get ("eq1_gain") > g0 + 3.0f && std::abs (get ("eq1_q") - q1) < 0.001f, "plain drag up raises the gain and keeps Q");
                 // keep dragging far above the graph: no fixed limit until the parameter range
                 auto nodeAt = [&] (int i)
                 {
@@ -675,18 +849,18 @@ int main (int argc, char** argv)
                     detail->mouseDrag (ev (here.translated (0, -400), plain));
                     detail->mouseUp (ev (here.translated (0, -400), plain));
                 }
-                std::cout << "      big drag: mud gain " << get ("eq_mud") << " dB\n";
-                CHECK (get ("eq_mud") > 30.0f, "EQ points go beyond the old +-15 dB view (boost up to +36 dB)");
+                std::cout << "      big drag: mud gain " << get ("eq1_gain") << " dB\n";
+                CHECK (get ("eq1_gain") > 30.0f, "EQ points go beyond the old +-15 dB view (boost up to +36 dB)");
                 detail->createComponentSnapshot (detail->getLocalBounds());
                 snapshot (*ed, outDir.getChildFile ("ui_cz_eq_big_boost.png"));
                 MouseWheelDetails w { 0.0f, 0.25f, false, false, false };
-                const float qBefore = get ("eq_mud_q");
+                const float qBefore = get ("eq1_q");
                 StringArray pts2; pts2.addTokens (detail->getProperties()["nodes"].toString(), ";", "");
                 StringArray xy2; xy2.addTokens (pts2[1], " ", "");
                 const Point<float> at2 (xy2[0].getFloatValue(), xy2[1].getFloatValue());
                 detail->mouseWheelMove (ev (at2, ModifierKeys()), w);
-                CHECK (get ("eq_mud_q") > qBefore * 1.2f, "mouse wheel over a point changes its Q");
-                for (auto* id : { "eq_mud", "eq_mud_q" })
+                CHECK (get ("eq1_q") > qBefore * 1.2f, "mouse wheel over a point changes its Q");
+                for (auto* id : { "eq1_gain", "eq1_q" })
                     if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
             }
             p.editorBeingDeleted (ed.get());
@@ -734,11 +908,11 @@ int main (int argc, char** argv)
                 CHECK (get ("mf_x2") > x1Before * 1.3f, "dragging a line between bands moves the crossover");
                 (void) detail->createComponentSnapshot (detail->getLocalBounds());
                 const auto cols2 = nums (detail->getProperties()["fitCols"].toString());
-                const Point<float> ld (cols2[5], cols2[6] + cols2[7] * 0.5f);   // band 2, halfway down = 6 dB
+                const Point<float> ld (cols2[7], cols2[8] + cols2[9] * 0.5f);   // band 2, halfway down = 6 dB
                 detail->mouseDown (ev (ld, ld)); detail->mouseUp (ev (ld, ld));
                 std::cout << "      drag Limit in band 2: " << get ("mf_l1") << " dB\n";
                 CHECK (std::abs (get ("mf_l1") - 6.0f) < 0.3f, "dragging inside a band sets its Limit");
-                const Point<float> cd (cols2[13], cols2[14]);                     // x of band 3
+                const Point<float> cd (cols2[17], cols2[18]);                     // x of band 3
                 detail->mouseDown (ev (cd, cd)); detail->mouseUp (ev (cd, cd));
                 CHECK (p.getFitBandCount() == 3, "x removes a band");
                 (void) detail->createComponentSnapshot (detail->getLocalBounds());

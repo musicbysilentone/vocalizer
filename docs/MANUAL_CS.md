@@ -1,8 +1,9 @@
-# VOCALIZER 1.6 – Uživatelská příručka
+# VOCALIZER 1.7 – Uživatelská příručka
 
 VOCALIZER je VST3 plugin pro zpracování vokálů. Poslechne si 30 sekund samotného zpěvu,
 změří hlas a podle zvoleného stylu (Pop, R&B, Hip-hop, Rock, Acoustic) sám nastaví celý řetězec:
-gain staging, gate, EQ, de-esser, kompresor, saturaci, stereo, delay a reverb. Funkce **Mix fit**
+gain staging, gate, korekční EQ, de-esser, kompresor, saturaci, stereo, Tone EQ, delay a reverb.
+Cíl je jediný: **profesionální vokál** – vyrovnané frekvenční spektrum a stálá hlasitost. Funkce **Mix fit**
 navíc udělá vokálu místo v beatu. Všechno pak můžete doladit – jednoduše, nebo do detailu – a do
 řetězce **přidat další efekty** (další EQ, Gate, Compressor, …) na libovolné místo.
 
@@ -82,13 +83,21 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
 ### Aktualizace
 
 VOCALIZER při otevření okna (jednou za spuštění DAW) zkontroluje, jestli na GitHubu nevyšla
-novější verze. Pokud ano, objeví se v hlavičce žluté tlačítko **UPDATE**:
+novější verze. Pokud ano, objeví se v hlavičce žluté tlačítko **UPDATE** a po kliknutí okno
+s číslem nové verze a seznamem **Co je nového**:
 
-1. Klikněte na **UPDATE** → **Stáhnout**. Instalátor se uloží do složky *Stažené soubory* a sám se otevře.
+1. Klikněte na **UPDATE** → **Stáhnout**. Plugin stáhne **instalátor pro váš systém** (Mac `.pkg`,
+   Windows `Setup.exe`) do složky *Stažené soubory* a sám ho otevře.
 2. Zavřete DAW (plugin se nemůže přepsat, dokud je načtený).
-3. Proklikejte instalátor a DAW znovu otevřete. Projekty i nastavení zůstanou.
+3. Proklikejte instalátor. Ten sám dá plugin tam, kam patří, na Macu **sám odstraní karanténu**
+   (`xattr`) a smaže starou kopii – nic dalšího řešit nemusíte. Pak DAW znovu otevřete.
+   Projekty i nastavení zůstanou.
 
 Kontrola potřebuje připojení k internetu; bez něj se tlačítko jen neobjeví.
+
+> Proč macOS i tak jednou ukáže varování: Gatekeeper kontroluje samotný instalátor **dřív**, než se
+> spustí jakýkoli jeho kód, takže povolení instalátoru (Přesto otevřít) musí udělat uživatel. Plugin
+> samotný už instalátor z karantény uvolní.
 
 ### Načtení v DAW
 
@@ -122,14 +131,19 @@ Analýza se spustí sama při prvním otevření pluginu. Znovu ji spustíte tla
 
 ### Co analýza měří
 
-| Měření | K čemu se použije |
-|---|---|
-| Úroveň vokálu (RMS zpívaných částí, integrovaná hlasitost v LUFS) | **Gain** – dorovná vokál na −20 dBFS RMS |
-| Noise floor (šum v pauzách) | **Gate** – práh 8 dB nad šumem, nejvýš −38 dBFS |
-| Dynamic range (hlasité vs. tiché pasáže) | **Compressor Amount** – spolu se stylem |
-| Tónové vyvážení (200–500 Hz, 2–5 kHz, 10–15 kHz vůči středům) | **EQ** – Mud, Presence a Air se dorovnají k cílovému zvuku stylu |
-| Nejnižší užitečná frekvence hlasu | **Low cut** – 0,75× této frekvence (60–180 Hz) |
-| Sykavky (nejostřejších 15 % zpěvu, 4,5–10 kHz) | **De-esser Frequency** a **Amount** |
+Každá detekce má jasný cíl:
+
+| Modul | Cíl | Co analýza měří a nastaví |
+|---|---|---|
+| **Gain** | správná úroveň pro celý řetězec | RMS zpívaných částí → dorovná vokál na −20 dBFS RMS |
+| **Gate** | ve vokálu **není šum z pozadí** | Noise floor v pauzách a nejtišší zpívané úseky → práh mezi nimi: aspoň 3 dB nad šumem, ideálně 8 dB nad šumem a 10 dB pod nejtišším zpěvem |
+| **EQ** (korekční) | spektrum **co nejvíc flat** | Dlouhodobé spektrum zpěvu (1/12 okt.) vůči profesionální vokální křivce → až 7 pásem + Low cut; kde rezonance „skáče“ jen někdy, pásmo je **dynamické** |
+| **De-esser** | najít **sykavky** a změkčit je | Nejostřejších 15 % zpěvu v 4,5–10 kHz → Frequency a Amount |
+| **Compressor** | vokál **nepřeskakuje hlasitost** a drží svoje maximum | Dynamic range → Amount; **Leveler** dorovná fráze, **Ceiling** drží strop |
+| **Reverb** | přidat **prostor** | Styl a preset → velikost, pre-delay a Mix |
+| **Tone EQ** | barva podle presetu | Křivka presetu (Warm, Airy, …), kap. 8 |
+
+Low cut = 0,75× nejnižší užitečné frekvence hlasu (60–180 Hz).
 
 Výsledek analýzy se ukládá s projektem. Změna stylu později **nevyžaduje novou analýzu** –
 plugin přepočítá nastavení z uloženého měření.
@@ -140,6 +154,7 @@ plugin přepočítá nastavení z uloženého měření.
 
 | Prvek | Funkce |
 |---|---|
+| **Logo** | VOCALIZER a pod ním „by silenTone.“ (v Abletonu je plugin pod vydavatelem **silenTone**). |
 | **Jednoduchý / Pokročilý** | Jednoduchý: u modulu 2–3 nejdůležitější ovladače. Pokročilý: všechny parametry modulu jako knoby. |
 | **dBFS / LUFS** | Jednotky všech měřáků a naměřených úrovní (kap. 9). |
 | **IN / OUT** | Měřák vstupu a výstupu pluginu. |
@@ -150,7 +165,7 @@ plugin přepočítá nastavení z uloženého měření.
 ### Dlaždice modulů = řetězec
 
 Dlaždice jdou zleva doprava **v pořadí, ve kterém se zvuk zpracovává**. Výchozí řada: Input, EQ,
-De-esser, Compressor, Saturation, Stereo, Delay, Reverb, za ní tlačítko **+ Přidat efekt** a na konci
+De-esser, Compressor, Saturation, Tone EQ, Delay, Reverb, Stereo, za ní tlačítko **+ Přidat efekt** a na konci
 Mix fit. Každá dlaždice má **hlavní knob** (Input má dva: Gain a Gate) a **vypínač**. Kliknutím na
 dlaždici modul vyberete a dole se ukáže jeho detail.
 
@@ -158,7 +173,7 @@ dlaždici modul vyberete a dole se ukáže jeho detail.
   Fialová čárka ukazuje, kam se vloží. Tím změníte pořadí zpracování – třeba kompresor před EQ.
 - **Pravé tlačítko** na dlaždici: **Duplikovat**, **Posunout doleva / doprava**, u přidaných efektů
   **Odebrat**.
-- **+ Přidat efekt** přidá na konec řetězce další efekt: EQ, Gate, Compressor, De-esser, Saturation,
+- **+ Přidat efekt** přidá na konec řetězce (před Stereo, které zůstává těsně před Mix fit) další efekt: EQ, Gate, Compressor, De-esser, Saturation,
   Delay nebo Reverb (kap. 6, Přidané efekty). Každý typ může být v řetězci víckrát, každý na jiném
   místě a s jiným nastavením.
 - Když se dlaždice nevejdou, pod nimi se objeví **posuvník**; řada jde posouvat i kolečkem myši.
@@ -169,6 +184,8 @@ dlaždici modul vyberete a dole se ukáže jeho detail.
 
 - knoby: tažení nahoru/dolů, posuvníky: tažení do stran,
 - **body v grafech EQ a EQ reverbu**: tažení myší (do stran frekvence, nahoru/dolů úroveň),
+- **v grafu EQ a Tone EQ**: klik na bod = vybrat pásmo, **dvojklik do prázdna = přidat pásmo**,
+  **pravé tlačítko** = typ pásma, Dynamic, smazat / přidat,
 - **Q (šířka pásma) bodu**: tažení s podrženým **Alt** (na Macu **Option**) – nahoru užší, dolů širší;
   nebo **kolečko myši** nad bodem,
 - **dvojklik** na knob, posuvník nebo bod = výchozí hodnota,
@@ -183,8 +200,9 @@ Okno se zvětšuje tažením za pravý dolní roh (60–150 %), poměr stran zů
 Výchozí pořadí zpracování signálu (dá se změnit přetažením dlaždic):
 
 ```
-Input → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb → Output
-                                                         ↑
+Input → EQ → De-esser → Compressor → Saturation → Tone EQ → Delay → Reverb → Stereo → Output
+      (korekce: flat)                            (barva presetu)
+                                                          ↑
                 Mix fit měří vokál tady – před prvním Delayem nebo Reverbem – a posílá ho na stopu s beatem
 ```
 
@@ -198,46 +216,45 @@ V tabulkách: **S** = vidět v režimu Jednoduchý, **A** = jen v Pokročilém, 
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
 | Gain | −24 až +24 dB | 0 dB | S, D | Zesílení vstupu. Nastaví ho analýza. |
-| Gate | −90 až −20 dB (−90 = Off) | Off | S, D | Pod prahem se signál ztlumí o 30 dB. |
+| Gate | −90 až −20 dB (−90 = Off) | Off | S, D | Pod prahem se signál ztlumí o 30 dB. Analýza ho dá mezi šum a nejtišší zpěv. |
 | Gate release | 10–500 ms | 80 ms | A | Jak rychle se gate po frázi zavře. |
 
 Gate ztiší šum jen **v pauzách**, šum pod zpěvem neodstraní.
 
 ### EQ
 
+Korekční EQ má jediný úkol: **narovnat spektrum hlasu**, aby byl co nejvíc flat. Analýza najde
+rezonance a díry (nosovost, zahuhlání, ostrá místa) a narovná je **až 8 pásmy**. Barvu zvuku pak
+dělá druhý EQ – **Tone EQ** před Delayem.
+
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
-| Mix | 0–100 % | 100 % | D | Jak silně se celý EQ uplatní (0 % = rovný). Low cut se nemění. |
-| Low cut | 20–300 Hz | 80 Hz | S | Ořez basů, 24 dB/okt. Bod 1. |
-| Presence | −36 až +36 dB | 0 dB | S | Srozumitelnost (zvon). Bod 3. |
-| Air | −36 až +36 dB | 0 dB | S | Vzdušnost (high shelf). Bod 4. |
-| Mud | −36 až +36 dB | 0 dB | A | Zahuhlání (zvon). Bod 2. |
-| Mud freq | 60–1500 Hz | 320 Hz | A | Frekvence pásma Mud. |
-| Presence freq | 0,8–9 kHz | 3,2 kHz | A | Frekvence pásma Presence. |
-| Air freq | 3–18 kHz | 10 kHz | A | Odkud začíná Air shelf. |
-| Low cut Q | 0,4–2,5 | 0,71 | A | Rezonance ořezu (0,71 = bez hrbolu). |
-| Mud Q / Presence Q | 0,2–12 | 1,0 / 0,9 | A | Šířka pásma (malé Q = široké, velké Q = úzké). |
-| Air Q | 0,3–2,5 | 0,71 | A | Strmost shelfu. |
+| Mix | 0–100 % | 100 % | D | Jak silně se celý EQ uplatní (0 % = rovný). |
+| Pásma | 0–8 | 1 (Low cut) | graf | Analýza jich obvykle dá 3–8. |
+| Typ pásma | Bell, Low shelf, High shelf, Low cut, High cut | | výběr | Low/High cut 24 dB/okt. |
+| Freq | 20 Hz – 20 kHz | | knob, graf | Frekvence pásma. |
+| Gain | −36 až +36 dB | 0 dB | knob, graf | Zesílení/útlum (u cutů se nepoužije). |
+| Q | 0,2–12 | | knob, Alt/Option + tažení | Šířka pásma (malé Q = široké). |
+| **Dynamic** | vyp/zap | vyp | přepínač | Pásmo se hýbe podle toho, jak hlasitá jeho frekvence právě je. |
+| Range | −24 až +24 dB | | knob | O kolik dB se dynamické pásmo smí pohnout: **záporné = dolů** (ztlumí, když frekvence vyskočí), **kladné = nahoru**. |
+| Threshold | −80 až 0 dB | | knob | Od jaké úrovně v pásmu se dynamické pásmo začne hýbat. |
 
-Gain pásem nemá praktický strop: ±36 dB.
+**Práce s pásmy:** klikněte na bod = vyberete pásmo a pod grafem se ukážou jeho ovladače (typ,
+Dynamic, Freq, Gain, Q, Range, Threshold, **Smazat pásmo**). **Dvojklik do prázdného místa** grafu
+přidá pásmo (max. 8). **Pravé tlačítko** na bodu: typ, Dynamic, smazat; do prázdna: přidat pásmo.
 
-#### Graf EQ a živé spektrum
+#### Dynamické pásmo
 
-| V grafu | Význam |
-|---|---|
-| **Šedá plocha** | Spektrum vokálu **před EQ**. |
-| **Světle fialová čára** | Spektrum **po EQ** – skutečný výsledný zvuk. |
-| **Sytě fialová křivka s body 1–4** | **Nastavení EQ**: 1 Low cut, 2 Mud, 3 Presence, 4 Air. Body jdou **tahat myší**. |
-| **Oranžová plocha – Ubráno** | Kde EQ zvuk **skutečně ztlumil**. |
-| **Modrá plocha – Přidáno** | Kde EQ zvuk **skutečně zesílil**. |
-| **Štítky** (např. „−2.9 dB @ 222 Hz“) | Největší útlum a největší zesílení. |
+Statické pásmo ubírá pořád. Dynamické jen **ve chvíli, kdy jeho frekvence vyskočí** – třeba když
+hlas v hlasitých tónech zní nosově nebo ostře. Analýza z něj udělá dynamické pásmo sama, když se
+rezonance objevuje jen někdy (rozptyl úrovně pásma větší než 5 dB). V grafu:
 
-Tažení bodů: **do stran** = frekvence, **nahoru/dolů** = úroveň (bod 1 Low cut má jen frekvenci).
-**Alt / Option + tažení** (nebo kolečko myši nad bodem) mění **Q** – šířku pásma, u Low cutu rezonanci.
-Při tažení nebo najetí myší se u bodu ukáže jeho frekvence, gain a Q. Dvojklik na bod vrátí výchozí
-hodnoty. Bod jde táhnout i za okraj grafu – **stupnice grafu se sama roztáhne** (±18 dB až ±42 dB),
-takže velké boosty i cuty jsou vidět celé.
-Spektrum se kreslí živě (~30× za s), má vlastní stupnici (−100 až −10 dB) a náklon +3 dB/okt.
+- u bodu je písmeno **D**,
+- svislá **závorka** ukazuje rozsah, kam až se pásmo může pohnout (Gain + Range),
+- **živá tečka s číslem** ukazuje, o kolik dB se pásmo **právě teď** pohnulo nahoru/dolů,
+- **oranžová křivka** je aktuální tvar EQ, když se dynamická pásma hýbou.
+
+Pohyb má poměr 2 : 1 nad prahem, náběh 8 ms a návrat 120 ms, a nikdy nepřekročí Range.
 
 ### De-esser
 
@@ -248,13 +265,19 @@ Spektrum se kreslí živě (~30× za s), má vlastní stupnici (−100 až −10
 
 ### Compressor
 
-Stereo propojený, měkké koleno 6 dB, automatické dorovnání hlasitosti.
+Cíl: vokál **nepřeskakuje hlasitost** a **drží si svoje maximum**. Kompresor má tři části za sebou:
+**Leveler** (pomalu dorovná hlasitost frází) → kompresor (stereo propojený, měkké koleno 6 dB,
+automatické dorovnání hlasitosti) → **Ceiling** (strop, přes který vokál nikdy nepřejde).
 
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
 | Amount | 0–100 % | 50 % | S, D | Práh −10 až −32 dB a poměr 1,5:1 až 6:1 dohromady. |
 | Speed | 0–100 % | 50 % | S | Pomalý (25 / 300 ms) až rychlý (2 / 50 ms). |
+| **Leveler** | 0–100 % | 40 % | S | Pomalu (0,5 s dolů / 1,5 s nahoru) vede hlasitost k průměru vašeho zpěvu, max. ±9 dB. Tiché fráze přidá, hlasité stáhne. Hýbe se jen při zpěvu, v pauzách drží – nevytahuje šum. Analýza ho nastaví podle dynamiky. |
+| **Ceiling** | −18 až 0 dB | −3 dB | A | Maximum vokálu: limiter s okamžitým náběhem (návrat 80 ms). Je na konci celého řetězce, takže ho nepřekročí ani saturace nebo reverb. |
 | Makeup | −6 až +12 dB | 0 dB | A | Hlasitost navíc k automatickému dorovnání. |
+
+Ukazatel GR sčítá útlum kompresoru a Ceilingu.
 
 ### Saturation
 
@@ -300,11 +323,22 @@ Alt/Option + tažení mění Q.
 
 ### Stereo
 
+Stereo je **poslední v řetězci, těsně před Mix fit**: šířka a doubler se tak uplatní i na ozvěny a dozvuk
+a Mono below drží basy v mono až na samém konci.
+
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
 | Width | 0–200 % | 110 % | S, D | Šířka (100 % = beze změny, 0 % = mono). |
 | Doubler | 0–100 % | 12 % | S | Jemné zdvojení. |
 | Mono below | 20–300 Hz | 120 Hz | A | Pod touto frekvencí zůstává vokál v mono. |
+
+### Tone EQ
+
+Druhý EQ, těsně **před Delayem**. Korekční EQ hlas narovná, Tone EQ mu dá **barvu podle presetu**
+(Warm, Airy, Dreamy, …). Ovládá se stejně jako EQ (až 8 pásem, typy, Dynamic, Range, Threshold),
+na dlaždici je Mix. Bez presetu ho nastaví Styl a Character; křivky presetů jsou v kap. 8.
+Tone EQ je za kompresorem, takže boosty barvy neovlivní, jak kompresor pracuje, a ozvěny i dozvuk
+už mají stejnou barvu jako hlas.
 
 ### Mix fit
 
@@ -314,6 +348,7 @@ Viz kapitola 7.
 |---|---|---|---|---|
 | Threshold | −30 až +6 dB | −4 dB | knob, D | Od jak hlasitého zpěvu se uhýbá. 0 dB = běžná hlasitost vašeho vokálu v daném pásmu (plugin si ji průběžně měří), −4 dB = uhýbá už při normálním zpěvu, kladné hodnoty = jen při hlasitých místech. |
 | Ratio | 1–10 : 1 | 2 : 1 | knob | O kolik uhne na každý dB zpěvu nad prahem (2 : 1 = o půl dB). |
+| **M / S** (u každého pásma) | | vyp | graf | Poslech beatu: **M** ztlumí pásmo, **S** pustí jen sólovaná pásma. Jen pro poslech, s projektem se neukládá. |
 | Attack | 5–500 ms | 80 ms | knob | Jak rychle beat uhne, když začnete zpívat. |
 | Release | 30–3000 ms | 400 ms | knob | Jak rychle se beat vrátí, když přestanete. |
 | Pásma | 1–8 | 4 (20–150 Hz vyp., 150 Hz–1 kHz, 1–5 kHz, 5–20 kHz) | graf | Pásma dělí celé spektrum beatu. **1 pásmo = uhýbá celý beat.** |
@@ -373,6 +408,10 @@ dB se beat v tom pásmu právě ztlumil (číslo dole) – a fialově hlasitost 
   pásmo uhnout (0–12 dB). Hodnota je pod GR („Limit 3.0“). Víc, než je Limit, pásmo nikdy neuhne.
 - **Hranice pásem:** fialové svislé čáry mezi pásmy táhněte doleva/doprava.
 - **ON / VYP** nad pásmem ho zapne nebo vypne.
+- **M (mute)** a **S (solo)** dole v pásmu: poslech beatu po pásmech. **S** pustí jen sólovaná pásma
+  (zeleně), **M** pásmo ztlumí (oranžově). Uslyšíte, jak přesně beat v daném pásmu uhýbá, a podle
+  toho nastavíte Limit a Threshold. Solo má přednost před Mute. Platí jen pro poslech – na konci
+  obojí vypněte. Při přidání nebo smazání pásma se M/S vynulují.
 - **×** nad pásmem ho smaže; jeho rozsah převezme sousední pásmo. Poslední pásmo smazat nejde.
 - **+ Pásmo** rozdělí nejširší pásmo na dvě (max. 8 pásem).
 - **1 pásmo** pokrývá celé spektrum: beat uhýbá celý, jako klasický sidechain.
@@ -416,21 +455,26 @@ a jdou automatizovat. Link zpět na normální VOCALIZER přepnete tlačítkem *
 ### Preset
 
 Preset je **cíl zvuku**. Vyberete ho v pravém panelu nad Stylem a pod polem se ukáže, k čemu míří.
-Preset se přizpůsobí vašemu hlasu: EQ úpravy přičte ke korekcím z analýzy, ostatní (saturaci,
-delay, reverb, stereo) nastaví na hodnoty presetu. Výběr presetu **přepíše moduly i ruční úpravy**
+Korekční EQ zůstává podle analýzy (narovnání hlasu); preset nastaví **Tone EQ** (barvu) a dál
+saturaci, delay, reverb a stereo. Výběr presetu **přepíše moduly i ruční úpravy**
 (přidané efekty ani Mix fit nemění). Character se přičítá i k presetu.
 
-| Preset | Cíl |
-|---|---|
-| **Žádný (jen styl)** | Bez presetu – rozhoduje analýza a Styl. |
-| **Warm vocal** | Hutný, měkký a blízko. Tělo zůstává, výšky zakulacené, tube teplo, tmavý krátký prostor. |
-| **Airy vocal** | Otevřený a vzdušný. Hedvábné výšky, čistý spodek, sykavky pod kontrolou, lehký světlý prostor. |
-| **Dreamy vocal** | Vznášející se a široký. Dlouhý měkký reverb, tečkované ozvěny (1/4 D), široký doubler. |
-| **Upfront vocal** | Přímo v obličeji. Hustá komprese, výrazná presence, Overdrive, skoro suchý. |
-| **Intimate vocal** | Blízký a osobní, jako šepot do ucha. Přirozený tón, minimum prostoru. |
-| **Big pop vocal** | Vyleštěný rádiový pop. Jasný, široký, slepený, s doublerem a lesklým reverbem. |
-| **Dark & moody** | Tmavý a emotivní. Ztlumené výšky, teplá saturace, dlouhý tmavý reverb a ozvěny. |
-| **Radio / Lo-fi** | Staré rádio nebo telefon. Úzké pásmo, vytažené středy, Overdrive, malý tmavý prostor. |
+| Preset | Cíl | Křivka Tone EQ |
+|---|---|---|
+| **Žádný (jen styl)** | Bez presetu – rozhoduje analýza a Styl. | podle stylu |
+| **Warm vocal** | Hutný, měkký a blízko. | Low shelf 220 Hz +2,5 · Bell 1 kHz +1,5 · Bell 3,5 kHz −1,5 · High shelf 8 kHz −2 |
+| **Airy vocal** | Otevřený a vzdušný. | Low cut 110 Hz · 300 Hz −1,5 · 5 kHz +1 · High shelf 10 kHz +4 · 14 kHz +2 |
+| **Dreamy vocal** | Vznášející se a široký. | Low cut 140 Hz · 350 Hz −2 · 3 kHz −1,5 · High shelf 9 kHz +3 · High cut 16 kHz |
+| **Upfront vocal** | Přímo v obličeji. | 250 Hz −2 · 1,2 kHz +1,5 · 3 kHz +3 · High shelf 10 kHz +1,5 |
+| **Intimate vocal** | Blízký a osobní, jako šepot do ucha. | Low shelf 180 Hz +1,5 · 2,5 kHz −1 · 5 kHz +1,5 · High shelf 12 kHz +1 |
+| **Big pop vocal** | Vyleštěný rádiový pop. | Low cut 100 Hz · 300 Hz −1,5 · 1,5 kHz +0,8 · 4 kHz +2 · High shelf 10 kHz +3,5 |
+| **Dark & moody** | Tmavý a emotivní. | Low shelf 200 Hz +2 · 800 Hz +1 · 3 kHz −2 · High shelf 6 kHz −3 · High cut 12 kHz |
+| **Radio / Lo-fi** | Staré rádio nebo telefon. | Low cut 400 Hz · 800 Hz −2 · 1,5 kHz +5 · High cut 3,5 kHz |
+
+Proč tyhle frekvence: **100–300 Hz** je tělo hlasu, **200–500 Hz** zahuhlání, **800 Hz – 1,5 kHz**
+nosovost a „telefon“, **3–5 kHz** presence a srozumitelnost, **10–15 kHz** vzduch. Warm přidává
+tělo a 1 kHz a tlumí výšky, Airy čistí spodek a otevírá vzduch, Upfront tlačí presence, Dark
+naopak výšky stahuje a Radio nechá jen telefonní pásmo 400 Hz – 3,5 kHz s hrbolem kolem 1,5 kHz.
 
 ![Preset](images/preset-cs.png)
 
@@ -446,7 +490,7 @@ Styl určuje, k jakému zvuku automatika míří – jak se vokál v daném žá
 | **Rock** | středy dopředu | silná komprese | Overdrive (víc) | delay 1/8 D | střední |
 | **Acoustic** | přirozený, otevřený | jemná, pomalá komprese | Tube (málo) | delay 1/4, přirozený prostor | přirozené |
 
-EQ se nastavuje tak, aby se změřené vyvážení vašeho hlasu přiblížilo cíli stylu.
+Korekční EQ je stejný pro všechny styly (narovnání hlasu); styl určuje barvu v Tone EQ, když není vybraný preset.
 
 ### Auto amount
 
@@ -459,7 +503,7 @@ EQ se nastavuje tak, aby se změřené vyvážení vašeho hlasu přiblížilo c
 |---|---|
 | Natural | Méně saturace, vzduchu a efektů. |
 | Warm | Víc saturace, tmavší výšky. |
-| Bright | Víc Presence a Air. |
+| Bright | Víc Presence a Air (v Tone EQ). |
 | Airy | Hodně Air, víc reverbu a delaye, širší stereo. |
 
 Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste neupravovali**
@@ -479,6 +523,9 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 - Mix fit: Link dejte na **bus s celým podkladem**, ne na každou stopu zvlášť.
 - Ztrácí se vokál za beatem? Nejdřív zkuste Mix fit, teprve pak hlasitější vokál.
 - Reverb duní? Zvedněte **Low cut** reverbu na 300–500 Hz.
+- Chcete slyšet, co Mix fit dělá s beatem? Dejte **S** na jedno pásmo a přepínejte vypínač Mix fit.
+- Barvu měňte v **Tone EQ**, ne v korekčním EQ – ten drží hlas flat, i když přejdete na jiný preset.
+- Vokál skáče hlasitostí mezi slokou a refrénem? Zvedněte **Leveler**.
 
 ## 11. Řešení problémů
 
@@ -496,12 +543,20 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 | Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Limit > 0, zapnutá pásma, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
 | Usekává začátky/konce slov | Snižte **Gate** nebo prodlužte **Gate release**. |
 | Vokál je přimáčknutý | Snižte **Amount** kompresoru nebo **Auto amount**. |
+| Vokál je potichu / neprojde přes strop | **Ceiling** je moc nízko – posuňte ho k −1 až −3 dB. |
+| EQ zní moc „zplacatěle“ | Snižte **Mix** korekčního EQ nebo **Auto amount**; Tone EQ zůstane. |
+| Beat je v Linku potichu / jen kus beatu | Nejsou zapnuté **M** nebo **S** u pásma Mix fit? Vypněte je. |
 
 ## 12. Technické informace
 
 - VST3, 64bit; Mac univerzální (arm64 + x86_64), Windows x64.
 - Vstup mono nebo stereo, výstup stereo.
 - Latence: několik vzorků (převzorkování saturace), v režimu Link 0. DAW ji kompenzuje.
+- EQ a Tone EQ: až 8 pásem (Bell, shelfy, cuty 24 dB/okt); analýza měří dlouhodobé spektrum
+  zpívaných úseků v 1/12 okt., cíl = polovina profesionální vokální křivky + polovina vlastního
+  trendu hlasu; dynamická pásma mají detektor v pásmu, poměr 2 : 1, náběh 8 ms, návrat 120 ms.
+- Compressor: Leveler (RMS 300 ms, max. ±9 dB, adaptuje se jen při zpěvu) → kompresor → Ceiling
+  (limiter na konci řetězce, okamžitý náběh, návrat 80 ms).
 - Mix fit: 1–8 pásem, výhybky Linkwitz-Riley 24 dB/okt s fázovou kompenzací (plochý součet);
   kompresorová křivka s měkkým kolenem 6 dB na aktivitě vokálu vůči jeho průběžně měřené běžné úrovni
   ve stejném pásmu; Limit (max. GR) pro každé pásmo; držení až 250 ms, dvoustupňový attack/release
@@ -514,4 +569,3 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 ### Plánováno
 
 - Spektrální odšumovač (Denoise).
-- Presety.

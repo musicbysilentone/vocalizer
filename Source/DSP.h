@@ -1,4 +1,5 @@
 #pragma once
+#include <complex>
 #include <juce_dsp/juce_dsp.h>
 #include <cmath>
 #include <array>
@@ -74,6 +75,13 @@ struct Biquad
         double c = std::cos (w), al = std::sin (w) / (2 * q);
         set (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
     }
+    void lowShelf (double sr, double f, double db, double q = 0.7071)
+    {
+        double A = std::pow (10.0, db / 40.0), w = juce::MathConstants<double>::twoPi * std::min (f, sr * 0.45) / sr;
+        double c = std::cos (w), al = std::sin (w) / (2 * q), sA = 2 * std::sqrt (A) * al;
+        set (A * ((A + 1) - (A - 1) * c + sA), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sA),
+             (A + 1) + (A - 1) * c + sA, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sA);
+    }
     void highShelf (double sr, double f, double db, double q = 0.7071)
     {
         double A = std::pow (10.0, db / 40.0), w = juce::MathConstants<double>::twoPi * std::min (f, sr * 0.45) / sr;
@@ -82,6 +90,16 @@ struct Biquad
              (A + 1) - (A - 1) * c + sA, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sA);
     }
 };
+
+// Magnitude of a biquad at a frequency, dB
+inline double magDb (const Biquad& b, double f, double rate)
+{
+    const double w = juce::MathConstants<double>::twoPi * f / rate;
+    const std::complex<double> z1 = std::polar (1.0, -w), z2 = z1 * z1;
+    const double m = std::abs ((double) b.b0 + (double) b.b1 * z1 + (double) b.b2 * z2)
+                   / std::abs (1.0 + (double) b.a1 * z1 + (double) b.a2 * z2);
+    return 20.0 * std::log10 (std::max (m, 1e-9));
+}
 
 // Delay line with fractional (linear) read.
 struct DelayLine
@@ -192,14 +210,106 @@ struct AudioTap
 };
 
 // ------------------------------------------------------------------------------------------------
+// Parametric EQ with up to 8 bands; every band can be dynamic (moves by Range when its frequency
+// goes above Threshold). Used for the corrective EQ and the Tone EQ.
+// ------------------------------------------------------------------------------------------------
+struct EqBand { int type = EqBell; float freq = 1000, gain = 0, q = 1; bool dyn = false; float range = -6, thr = -30; };
+struct EqSettings { int count = 0; float mix = 1; EqBand band[maxEqBands]; };
+
+class ParamEq
+{
+public:
+    std::atomic<float> dynDb[maxEqBands] {};      // how far each dynamic band moves right now (for the UI)
+
+    void prepare (double rate) { sr = rate; reset(); }
+    void reset()
+    {
+        for (auto& c : f) for (auto& b : c) for (auto& x : b) x.reset();
+        for (auto& d : det) d.reset();
+        for (auto& e : env) e.reset();
+        for (int k = 0; k < maxEqBands; ++k) { dynCur[k] = 0; dynDb[k].store (0); }
+    }
+
+    // the filters of one band (gainDb already includes Mix and the dynamic movement)
+    static void bandFilters (double rate, const EqBand& b, float gainDb, Biquad& f1, Biquad& f2, bool& two)
+    {
+        const double fr = juce::jlimit (20.0, rate * 0.45, (double) b.freq);
+        two = false;
+        switch (b.type)
+        {
+            case EqLowShelf:  f1.lowShelf (rate, fr, gainDb, juce::jlimit (0.3, 2.5, (double) b.q)); break;
+            case EqHighShelf: f1.highShelf (rate, fr, gainDb, juce::jlimit (0.3, 2.5, (double) b.q)); break;
+            case EqLowCut:    // 24 dB/oct; Q sets the resonance of the second stage (0.71 = Butterworth)
+                f1.highpass (rate, fr, 0.54); f2.highpass (rate, fr, 1.31 * juce::jlimit (0.4, 2.5, (double) b.q) / 0.7071); two = true; break;
+            case EqHighCut:
+                f1.lowpass (rate, fr, 0.54); f2.lowpass (rate, fr, 1.31 * juce::jlimit (0.4, 2.5, (double) b.q) / 0.7071); two = true; break;
+            default:          f1.peak (rate, fr, juce::jlimit (0.2, 12.0, (double) b.q), gainDb); break;
+        }
+    }
+    static bool hasGain (int type) { return type == EqBell || type == EqLowShelf || type == EqHighShelf; }
+
+    void process (float* L, float* R, int n, const EqSettings& s, bool on)
+    {
+        const int nb = juce::jlimit (0, maxEqBands, s.count);
+        if (! on || nb == 0) { for (int k = 0; k < maxEqBands; ++k) { dynCur[k] = 0; dynDb[k].store (0); } return; }
+        constexpr int sub = 32;
+        for (int k = 0; k < nb; ++k) { det[k].bandpass (sr, juce::jlimit (20.0, sr * 0.45, (double) s.band[k].freq), juce::jlimit (0.5, 6.0, (double) s.band[k].q)); env[k].setTimes (sr, 5.0f, 120.0f); }
+        for (int start = 0; start < n; start += sub)
+        {
+            const int len = std::min (sub, n - start);
+            const float dt = (float) len / (float) sr;
+            // dynamic bands: listen to their frequency in the input
+            for (int k = 0; k < nb; ++k)
+            {
+                const auto& b = s.band[k];
+                if (! (b.dyn && hasGain (b.type))) { dynCur[k] = 0; continue; }
+                for (int i = start; i < start + len; ++i) env[k].process (det[k].process (0.5f * (L[i] + R[i])));
+                const float over = gainToDb (env[k].y) - b.thr;
+                // 2:1 above threshold, never further than Range (negative = down, positive = up)
+                const float target = over > 0 ? std::copysign (std::min (std::abs (b.range), over * 0.5f), b.range) : 0.0f;
+                const float tau = std::abs (target) > std::abs (dynCur[k]) ? 0.008f : 0.120f;
+                dynCur[k] += (target - dynCur[k]) * (1.0f - std::exp (-dt / tau));
+            }
+            for (int k = 0; k < nb; ++k)
+            {
+                const auto& b = s.band[k];
+                const float g = (b.gain + dynCur[k]) * s.mix;
+                for (int c = 0; c < 2; ++c) bandFilters (sr, b, g, f[c][k][0], f[c][k][1], two[k]);
+            }
+            for (int c = 0; c < 2; ++c)
+            {
+                auto* x = c == 0 ? L : R;
+                for (int i = start; i < start + len; ++i)
+                {
+                    float v = x[i];
+                    for (int k = 0; k < nb; ++k)
+                    {
+                        v = f[c][k][0].process (v);
+                        if (two[k]) v = f[c][k][1].process (v);
+                    }
+                    x[i] = v;
+                }
+            }
+        }
+        for (int k = 0; k < maxEqBands; ++k) dynDb[k].store (k < nb ? dynCur[k] : 0.0f);
+    }
+
+private:
+    double sr = 44100;
+    Biquad f[2][maxEqBands][2], det[maxEqBands];
+    Envelope env[maxEqBands];
+    bool two[maxEqBands] {};
+    float dynCur[maxEqBands] {};
+};
+
+// ------------------------------------------------------------------------------------------------
 struct Settings
 {
     bool on[NumModules] {};
     float inGain = 0, gate = -80, gateRel = 80;
-    float eqMix = 1, lowCut = 80, pres = 0, presFreq = 3200, air = 0, mud = 0, mudFreq = 320;
-    float airFreq = 10000, lowCutQ = 0.7071f, mudQ = 1.0f, presQ = 0.9f, airQ = 0.7071f;
+    EqSettings eq, tone;                       // corrective EQ, Tone EQ (preset)
     float dsAmount = 0.4f, dsFreq = 6500;
-    float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0;
+    float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0, cpLevel = 0.4f, cpCeiling = -3;
     float stDrive = 0.2f, stMix = 0.5f, stTone = 0, stType = 0;
     float dlMix = 0.1f, dlTime = 1, dlFb = 0.25f, dlDuck = 6, dlTone = 4000;
     float rvMix = 0.12f, rvSize = 0.5f, rvPredelay = 25, rvDamp = 0.5f;
@@ -225,7 +335,7 @@ struct Settings
 
 inline void defaultOrder (int* order, int& count)
 {
-    const int def[] = { Input, EQ, DeEss, Comp, Sat, Stereo, Delay, Reverb };
+    const int def[] = { Input, EQ, DeEss, Comp, Sat, Tone, Delay, Reverb, Stereo };   // Stereo last, right before Mix fit
     count = 0;
     for (int m : def) order[count++] = m;
 }
@@ -569,6 +679,7 @@ public:
         gOut.setCurrentAndTargetValue (1.0f);
         dlSamples.reset (sr, 0.25);
         for (auto& f : fx) f.prepare (sr, maxBlock);
+        corrEq.prepare (sr); toneEq.prepare (sr);
         reset();
     }
 
@@ -576,8 +687,9 @@ public:
 
     void reset()
     {
-        for (auto& f : hp) for (auto& b : f) b.reset();
-        for (auto* arr : { &mudF, &presF, &airF, &dsSplit, &stTone, &dlToneF, &rvHp, &monoHp, &rvLc, &rvHc, &rvMidF, &odEmph, &odDeemph })
+        corrEq.reset(); toneEq.reset();
+        limGain = 1.0f; levMs = 0; levDb = 0; levLong = -200.0f; levSing = 0;
+        for (auto* arr : { &dsSplit, &stTone, &dlToneF, &rvHp, &monoHp, &rvLc, &rvHc, &rvMidF, &odEmph, &odDeemph })
             for (auto& b : *arr) b.reset();
         for (auto& b : fitBp) b.reset();
         for (auto& e : fitEnv) e.reset();
@@ -593,8 +705,10 @@ public:
     }
 
     // Live readouts for the UI
-    std::atomic<float> gateOpen { 1.0f }, compGr { 0.0f }, deessGr { 0.0f };
-    AudioTap tapPreEq, tapPostEq;   // spectrum before / after the EQ
+    std::atomic<float> gateOpen { 1.0f }, compGr { 0.0f }, deessGr { 0.0f }, levelerDb { 0.0f }, ceilingGr { 0.0f };
+    AudioTap tapPreEq, tapPostEq;     // spectrum before / after the corrective EQ
+    AudioTap tapPreTone, tapPostTone; // ... and the Tone EQ
+    ParamEq corrEq, toneEq;
 
     void process (juce::AudioBuffer<float>& buffer, const Settings& s)
     {
@@ -631,6 +745,7 @@ public:
                 case Comp:   stageComp (L, R, n, s); break;
                 case Sat:    stageSat (buffer, n, s); hadSat = true; break;
                 case Stereo: stageStereo (L, R, n, s); break;
+                case Tone:   stageTone (L, R, n, s); break;
                 case Delay:  measure(); stageDelay (L, R, n, s); break;
                 case Reverb: measure(); stageReverb (L, R, n, s); break;
                 default: break;
@@ -638,6 +753,25 @@ public:
         }
         if (! hadSat) stageSat (buffer, n, s);   // keeps the latency constant even with a broken order
         measure();
+
+        // Ceiling (part of the compressor): the vocal's maximum - after everything else, so no later
+        // stage can push a peak above it (instant attack, smooth release)
+        if (s.on[Comp])
+        {
+            const float ceil = dbToGain (s.cpCeiling);
+            const float relCo = std::exp (-1.0f / (float) (sr * 0.08));
+            float maxLim = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                const float g = 1.0f - relCo * (1.0f - limGain);
+                const float pk = std::max (std::abs (L[i]), std::abs (R[i]));
+                limGain = pk * g > ceil ? ceil / pk : g;
+                L[i] *= limGain; R[i] *= limGain;
+                maxLim = std::max (maxLim, -gainToDb (limGain));
+            }
+            ceilingGr.store (maxLim);
+        }
+        else { limGain = 1.0f; ceilingGr.store (0); }
 
         // ---------------- OUTPUT ----------------
         gOut.setTargetValue (dbToGain (s.outGain));
@@ -680,20 +814,7 @@ private:
     {
         // ---------------- 2. EQ ----------------
         tapPreEq.push (L, R, n);
-        if (s.on[1])
-            for (int c = 0; c < 2; ++c)
-            {
-                auto* x = c == 0 ? L : R;
-                for (int i = 0; i < n; ++i)
-                {
-                    float v = hp[c][0].process (x[i]);
-                    v = hp[c][1].process (v);
-                    v = mudF[c].process (v);
-                    v = presF[c].process (v);
-                    x[i] = airF[c].process (v);
-                }
-            }
-
+        corrEq.process (L, R, n, s.eq, s.on[EQ]);
         tapPostEq.push (L, R, n);
 
     }
@@ -727,11 +848,47 @@ private:
 
     }
 
+    void stageTone (float* L, float* R, int n, const Settings& s)
+    {
+        tapPreTone.push (L, R, n);
+        toneEq.process (L, R, n, s.tone, s.on[Tone]);
+        tapPostTone.push (L, R, n);
+    }
+
     void stageComp (float* L, float* R, int n, const Settings& s)
     {
         // ---------------- 4. COMPRESSOR (feed-forward, stereo-linked, soft knee) ----------------
         if (s.on[3])
         {
+            // Leveler: rides the volume slowly towards the gain-staged level (about -20 dBFS RMS),
+            // so no line jumps out; holds still in pauses so it never pulls noise up
+            if (s.cpLevel > 0.001f)
+            {
+                const float rmsCo = std::exp (-1.0f / (float) (sr * 0.3));
+                for (int i = 0; i < n; ++i)
+                {
+                    levMs = rmsCo * levMs + (1.0f - rmsCo) * 0.5f * (L[i] * L[i] + R[i] * R[i]);
+                    if ((i & 31) == 0)
+                    {
+                        const float lvl = 10.0f * std::log10 (levMs + 1e-12f);
+                        // only while singing (not in gaps between syllables or phrases), and slowly,
+                        // towards the vocal's own average level of the last ~8 s
+                        if (lvl > -50.0f && (levLong < -150.0f || lvl > levLong - 12.0f))
+                        {
+                            levSing += 32.0f / (float) sr;
+                            // the first second of singing only learns the level; then a slow 6 s memory
+                            const float tc = levSing < 1.5f ? 0.3f : 6.0f;
+                            levLong = levLong < -150.0f ? lvl : levLong + (lvl - levLong) * (1.0f - std::exp (-32.0f / (float) (sr * tc)));
+                            const float want = levSing < 1.5f ? 0.0f : juce::jlimit (-9.0f, 9.0f, (levLong - lvl)) * s.cpLevel;
+                            const float co = std::exp (-32.0f / (float) (sr * (want < levDb ? 0.5 : 1.5)));
+                            levDb = co * levDb + (1.0f - co) * want;
+                        }
+                    }
+                    const float g = dbToGain (levDb);
+                    L[i] *= g; R[i] *= g;
+                }
+            }
+            levelerDb.store (levDb);
             const float thr = -10.0f - s.cpAmount * 22.0f;
             const float ratio = 1.5f + s.cpAmount * 4.5f;
             const float knee = 6.0f;
@@ -751,7 +908,7 @@ private:
                 const float g = dbToGain (-grDb) * makeup;
                 L[i] *= g; R[i] *= g;
             }
-            compGr.store (maxGr);
+            compGr.store (maxGr + ceilingGr.load());
         }
         else compGr.store (0);
 
@@ -890,15 +1047,6 @@ public:
     FxUnit fx[numSlots];
 public:
     // the EQ / reverb EQ filters, shared with the UI so the drawn curve is exactly what is heard
-    static void eqFilters (double rate, const Settings& s, Biquad& h1, Biquad& h2, Biquad& mud, Biquad& pres, Biquad& air)
-    {
-        // 4th-order low cut (Butterworth at Q 0.707; Q changes the resonance of the second stage)
-        h1.highpass (rate, s.lowCut, 0.54);
-        h2.highpass (rate, s.lowCut, 1.31 * s.lowCutQ / 0.7071);
-        mud.peak (rate, s.mudFreq, s.mudQ, s.mud * s.eqMix);
-        pres.peak (rate, s.presFreq, s.presQ, s.pres * s.eqMix);
-        air.highShelf (rate, s.airFreq, s.air * s.eqMix, s.airQ);
-    }
     static void reverbEqFilters (double rate, const Settings& s, Biquad& lc, Biquad& hc, Biquad& mid)
     {
         lc.highpass (rate, s.rvLowcut, s.rvLowcutQ);
@@ -918,7 +1066,6 @@ private:
     {
         for (int c = 0; c < 2; ++c)
         {
-            eqFilters (sr, s, hp[c][0], hp[c][1], mudF[c], presF[c], airF[c]);
             reverbEqFilters (sr, s, rvLc[c], rvHc[c], rvMidF[c]);
             odEmph[c].peak (sr * 2.0, 1500.0, 0.7, 9.0);
             odDeemph[c].peak (sr * 2.0, 1500.0, 0.7, -9.0);
@@ -939,9 +1086,9 @@ private:
     juce::SmoothedValue<float> gIn, gGate, gOut, gDsMix;
     juce::SmoothedValue<float> dlSamples;
     Envelope envGate, envDs, envComp, envDuck;
-    float compGainDb = 0;
+    float compGainDb = 0, limGain = 1.0f, levMs = 0, levDb = 0, levLong = -200.0f, levSing = 0;
 
-    Biquad hp[2][2], mudF[2], presF[2], airF[2], dsSplit[2], stTone[2], dlToneF[2], rvHp[2], monoHp[2];
+    Biquad dsSplit[2], stTone[2], dlToneF[2], rvHp[2], monoHp[2];
     Biquad rvLc[2], rvHc[2], rvMidF[2], odEmph[2], odDeemph[2];
     Biquad fitBp[link::numBands];
     Envelope fitEnv[link::numBands], fitEnvAll;
@@ -1047,6 +1194,7 @@ struct FitInput
     float vocalActDb[link::maxFit] {};         // relative to the vocal's normal level (threshold test)
     float limitDb[link::maxFit] { 3, 3, 3, 3, 3, 3, 3, 3 };
     int onMask = 0xfe;
+    int muteMask = 0, soloMask = 0;            // listen: mute a band of the beat / hear only the soloed bands
     float thr = -4, ratio = 2, atk = 80, rel = 400;
 };
 
@@ -1125,7 +1273,8 @@ public:
                 follow (on ? target[k] : 0.0f, held[k], hold[k], red[k], red2[k], dt, atkMs, relMs, holdMs, slewAtk, slewRel);
                 red2[k] = std::min (red2[k], std::max (0.0f, in.limitDb[k]));
                 reductionDb[k] = k < nb ? red2[k] : 0.0f;
-                g1[k] = dbToGain (-red2[k]);
+                const bool audible = in.soloMask != 0 ? ((in.soloMask >> k) & 1) : ! ((in.muteMask >> k) & 1);
+                g1[k] = audible ? dbToGain (-red2[k]) : 0.0f;
             }
 
             for (int i = start; i < start + len; ++i)

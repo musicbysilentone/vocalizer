@@ -1,8 +1,9 @@
-# VOCALIZER 1.6 – User Manual
+# VOCALIZER 1.7 – User Manual
 
 VOCALIZER is a VST3 vocal processing plugin. It listens to 30 seconds of solo vocals, measures
 the voice and, following the style you pick (Pop, R&B, Hip-hop, Rock, Acoustic), sets up the whole
-chain: gain staging, gate, EQ, de-esser, compressor, saturation, stereo, delay and reverb.
+chain: gain staging, gate, corrective EQ, de-esser, compressor, saturation, stereo, Tone EQ, delay
+and reverb. There is one goal: **a professional vocal** – a flat frequency spectrum and a steady level.
 **Mix fit** also makes room for the vocal in the beat. Then you fine-tune anything you like and
 **add more effects** (another EQ, Gate, Compressor, …) anywhere in the chain.
 
@@ -81,13 +82,21 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VOCALIZER.vst3
 ### Updates
 
 When its window opens (once per DAW session), VOCALIZER checks GitHub for a newer version. If there
-is one, an amber **UPDATE** button appears in the header:
+is one, an amber **UPDATE** button appears in the header; clicking it shows the new version number
+and a **What's new** list:
 
-1. Click **UPDATE** → **Download**. The installer is saved to your *Downloads* folder and opens by itself.
+1. Click **UPDATE** → **Download**. The plugin downloads **the installer for your system** (Mac `.pkg`,
+   Windows `Setup.exe`) to your *Downloads* folder and opens it.
 2. Close your DAW (the plugin cannot replace itself while it is loaded).
-3. Click through the installer and reopen your DAW. Projects and settings are kept.
+3. Click through the installer. It puts the plugin where it belongs, on a Mac it **clears the
+   quarantine flag itself** (`xattr`) and removes an old copy – nothing else to do. Reopen your DAW.
+   Projects and settings are kept.
 
 The check needs an internet connection; without one the button simply does not appear.
+
+> Why macOS may still warn once: Gatekeeper checks the installer itself **before** any of its code
+> runs, so allowing the installer (Open Anyway) has to be done by you. The plugin itself is then
+> released from quarantine by the installer.
 
 ### Loading it in your DAW
 
@@ -119,14 +128,19 @@ The analysis starts by itself the first time you open the plugin. Run it again w
 
 ### What the analysis measures
 
-| Measurement | Used for |
-|---|---|
-| Vocal level (RMS of sung parts; integrated loudness in LUFS) | **Gain** – brings the vocal to −20 dBFS RMS |
-| Noise floor (between phrases) | **Gate** – 8 dB above the noise, never higher than −38 dBFS |
-| Dynamic range (loud vs quiet singing) | **Compressor Amount** – together with the style |
-| Tonal balance (200–500 Hz, 2–5 kHz, 10–15 kHz vs the mids) | **EQ** – Mud, Presence and Air move the voice towards the style's target |
-| Lowest useful frequency of the voice | **Low cut** – 0.75 × that frequency (60–180 Hz) |
-| Sibilance (the sharpest 15 % of the singing, 4.5–10 kHz) | **De-esser Frequency** and **Amount** |
+Every detection has a clear goal:
+
+| Module | Goal | What the analysis measures and sets |
+|---|---|---|
+| **Gain** | the right level for the whole chain | RMS of the sung parts → brings the vocal to −20 dBFS RMS |
+| **Gate** | **no background noise** in the vocal | Noise floor in the pauses and the quietest singing → threshold between them: at least 3 dB above the noise, ideally 8 dB above the noise and 10 dB below the quietest singing |
+| **EQ** (corrective) | a spectrum **as flat as possible** | Long-term spectrum of the singing (1/12 oct) vs a professional vocal curve → up to 7 bands + Low cut; where a resonance only jumps out sometimes, the band is **dynamic** |
+| **De-esser** | find **sibilance** and soften it | The sharpest 15 % of the singing at 4.5–10 kHz → Frequency and Amount |
+| **Compressor** | the vocal **doesn't jump in level** and holds its maximum | Dynamic range → Amount; **Leveler** evens out phrases, **Ceiling** holds the maximum |
+| **Reverb** | add **space** | Style and preset → size, pre-delay and Mix |
+| **Tone EQ** | colour from the preset | The preset's curve (Warm, Airy, …), section 8 |
+
+Low cut = 0.75 × the lowest useful frequency of the voice (60–180 Hz).
 
 The analysis result is saved with the project. Changing the style later **does not need a new
 analysis** – the plugin recalculates from the stored measurements.
@@ -142,6 +156,7 @@ analysis** – the plugin recalculates from the stored measurements.
 | **Simple / Advanced** | Simple: the 2–3 key controls of a module. Advanced: every parameter as a knob. |
 | **dBFS / LUFS** | Units for all meters and measured levels (section 9). |
 | **IN / OUT** | Input and output meters. |
+| **Logo** | VOCALIZER with "by silenTone." below it (in Ableton the plugin is listed under the vendor **silenTone**). |
 | **EN / CZ** | Interface language. Control names stay in English in both languages. |
 | **Help** | A one-line description under every module and detailed help for the selected module. |
 | **⏻** | Bypasses the whole plugin. |
@@ -149,14 +164,14 @@ analysis** – the plugin recalculates from the stored measurements.
 ### Module tiles = the chain
 
 The tiles run left to right **in the order the sound is processed**. Default row: Input, EQ,
-De-esser, Compressor, Saturation, Stereo, Delay, Reverb, then the **+ Add effect** button and Mix fit
+De-esser, Compressor, Saturation, Tone EQ, Delay, Reverb, Stereo, then the **+ Add effect** button and Mix fit
 at the end. Each tile has a **main knob** (Input has two: Gain and Gate) and an **on/off switch**.
 Click a tile to select the module; its detail appears below.
 
 - **Moving:** grab a tile (anywhere except the knob and the switch) and drag it left or right.
   A purple line shows where it will go. This changes the processing order – e.g. compressor before EQ.
 - **Right-click** a tile: **Duplicate**, **Move left / right**, and **Remove** for added effects.
-- **+ Add effect** adds another effect at the end of the chain: EQ, Gate, Compressor, De-esser,
+- **+ Add effect** adds another effect at the end of the chain (before Stereo, which stays right before Mix fit): EQ, Gate, Compressor, De-esser,
   Saturation, Delay or Reverb (section 6, Added effects). Every type can be in the chain several
   times, each in a different place with different settings.
 - When the tiles don't fit, a **scrollbar** appears below them; the mouse wheel scrolls the row too.
@@ -167,6 +182,8 @@ Click a tile to select the module; its detail appears below.
 
 - knobs: drag up/down, sliders: drag sideways,
 - **points in the EQ and reverb EQ graphs**: drag (sideways = frequency, up/down = level),
+- **in the EQ and Tone EQ graph**: click a point = select the band, **double-click empty space = add a
+  band**, **right-click** = band type, Dynamic, remove / add,
 - **Q (bandwidth) of a point**: drag while holding **Alt** (**Option** on Mac) – up = narrower,
   down = wider; or use the **mouse wheel** over the point,
 - **double-click** a knob, slider or point to reset it,
@@ -181,8 +198,9 @@ Drag the bottom-right corner to resize (60–150 %); the aspect ratio is kept.
 Default signal flow (change it by dragging the tiles):
 
 ```
-Input → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb → Output
-                                                         ↑
+Input → EQ → De-esser → Compressor → Saturation → Tone EQ → Delay → Reverb → Stereo → Output
+      (correction: flat)                         (preset colour)
+                                                          ↑
            Mix fit measures the vocal here – before the first Delay or Reverb – and sends it to the beat track
 ```
 
@@ -196,28 +214,45 @@ In the tables: **S** = shown in Simple, **A** = Advanced only, **T** = on the ti
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
 | Gain | −24 to +24 dB | 0 dB | S, T | Input gain. Set by the analysis. |
-| Gate | −90 to −20 dB (−90 = Off) | Off | S, T | Below the threshold the signal is turned down by 30 dB. |
+| Gate | −90 to −20 dB (−90 = Off) | Off | S, T | Below the threshold the signal is turned down by 30 dB. The analysis puts it between the noise and the quietest singing. |
 | Gate release | 10–500 ms | 80 ms | A | How fast the gate closes after a phrase. |
 
 The gate removes noise **between phrases** only, not under the singing.
 
 ### EQ
 
+The corrective EQ has one job: **straighten the voice's spectrum** so it is as flat as possible. The
+analysis finds resonances and dips (nasal, muddy, harsh spots) and straightens them with **up to 8
+bands**. The colour comes from the second EQ – **Tone EQ** before the Delay.
+
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
-| Mix | 0–100 % | 100 % | T | How strongly the whole EQ applies (0 % = flat). Low cut is not affected. |
-| Low cut | 20–300 Hz | 80 Hz | S | High-pass, 24 dB/oct. Point 1. |
-| Presence | −36 to +36 dB | 0 dB | S | Intelligibility (bell). Point 3. |
-| Air | −36 to +36 dB | 0 dB | S | High shelf. Point 4. |
-| Mud | −36 to +36 dB | 0 dB | A | Muddiness (bell). Point 2. |
-| Mud freq | 60–1500 Hz | 320 Hz | A | Frequency of the Mud band. |
-| Presence freq | 0.8–9 kHz | 3.2 kHz | A | Frequency of the Presence band. |
-| Air freq | 3–18 kHz | 10 kHz | A | Where the Air shelf starts. |
-| Low cut Q | 0.4–2.5 | 0.71 | A | Resonance of the cut (0.71 = no bump). |
-| Mud Q / Presence Q | 0.2–12 | 1.0 / 0.9 | A | Bandwidth (low Q = wide, high Q = narrow). |
-| Air Q | 0.3–2.5 | 0.71 | A | Steepness of the shelf. |
+| Mix | 0–100 % | 100 % | T | How strongly the whole EQ applies (0 % = flat). |
+| Bands | 0–8 | 1 (Low cut) | graph | The analysis usually places 3–8. |
+| Band type | Bell, Low shelf, High shelf, Low cut, High cut | | menu | Low/High cut 24 dB/oct. |
+| Freq | 20 Hz – 20 kHz | | knob, graph | Band frequency. |
+| Gain | −36 to +36 dB | 0 dB | knob, graph | Boost/cut (not used by the cuts). |
+| Q | 0.2–12 | | knob, Alt/Option + drag | Bandwidth (low Q = wide). |
+| **Dynamic** | off/on | off | switch | The band moves with how loud its frequency is right now. |
+| Range | −24 to +24 dB | | knob | How far a dynamic band may move: **negative = down** (cuts when the frequency jumps out), **positive = up**. |
+| Threshold | −80 to 0 dB | | knob | From what level in the band a dynamic band starts to move. |
 
-Band gains have no practical ceiling: ±36 dB.
+**Working with bands:** click a point to select a band – its controls appear under the graph (type,
+Dynamic, Freq, Gain, Q, Range, Threshold, **Remove band**). **Double-click empty space** in the graph
+to add a band (max. 8). **Right-click** a point: type, Dynamic, remove; empty space: add a band.
+
+#### Dynamic band
+
+A static band cuts all the time. A dynamic one only **when its frequency jumps out** – for example
+when the voice gets nasal or harsh on loud notes. The analysis makes a band dynamic by itself when
+a resonance only appears sometimes (the band's level spreads by more than 5 dB). In the graph:
+
+- the point shows a **D**,
+- a vertical **bracket** shows how far the band can move (Gain + Range),
+- a **live dot with a number** shows how many dB the band has moved up/down **right now**,
+- the **amber curve** is the current shape of the EQ while dynamic bands move.
+
+It moves 2 : 1 above the threshold, 8 ms attack and 120 ms release, and never beyond Range.
 
 #### EQ graph and live spectrum
 
@@ -225,7 +260,8 @@ Band gains have no practical ceiling: ±36 dB.
 |---|---|
 | **Grey area** | Spectrum **before EQ**. |
 | **Light purple line** | Spectrum **after EQ** – the actual resulting sound. |
-| **Strong purple curve with points 1–4** | The **EQ settings**: 1 Low cut, 2 Mud, 3 Presence, 4 Air. **Drag the points.** |
+| **Strong purple curve with points 1–8** | The **EQ settings** – band numbers. **Drag the points.** |
+| **Ring around a point** | The selected band (its controls are under the graph). |
 | **Orange area – Reduced** | Where the EQ **actually turned the sound down**. |
 | **Blue area – Boosted** | Where the EQ **actually turned the sound up**. |
 | **Tags** (e.g. "−2.9 dB @ 222 Hz") | The strongest cut and the strongest boost. |
@@ -246,13 +282,19 @@ The spectrum updates live (~30 times per second), has its own scale (−100 to �
 
 ### Compressor
 
-Stereo-linked, 6 dB soft knee, automatic makeup gain.
+Goal: the vocal **doesn't jump in level** and **holds its maximum**. The compressor has three parts in a
+row: **Leveler** (slowly evens out the level of phrases) → compressor (stereo-linked, 6 dB soft knee,
+automatic makeup gain) → **Ceiling** (a maximum the vocal never goes above).
 
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
 | Amount | 0–100 % | 50 % | S, T | Threshold −10 to −32 dB and ratio 1.5:1 to 6:1 in one control. |
 | Speed | 0–100 % | 50 % | S | Slow (25 / 300 ms) to fast (2 / 50 ms). |
+| **Leveler** | 0–100 % | 40 % | S | Slowly (0.5 s down / 1.5 s up) rides the level towards the average of your singing, max. ±9 dB. Quiet phrases come up, loud ones go down. Moves only while you sing and holds in pauses – it never pulls noise up. Set by the analysis from the dynamics. |
+| **Ceiling** | −18 to 0 dB | −3 dB | A | The vocal's maximum: a limiter with instant attack (80 ms release). It sits at the very end of the chain, so not even saturation or reverb can go above it. |
 | Makeup | −6 to +12 dB | 0 dB | A | Extra level on top of the automatic makeup. |
+
+The GR meter adds up the compressor's and the Ceiling's reduction.
 
 ### Saturation
 
@@ -298,11 +340,22 @@ Alt/Option + drag changes Q.
 
 ### Stereo
 
+Stereo is **last in the chain, right before Mix fit**: width and doubler also apply to the echoes and reverb,
+and Mono below keeps the lows mono at the very end.
+
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
 | Width | 0–200 % | 110 % | S, T | Stereo width (100 % = unchanged, 0 % = mono). |
 | Doubler | 0–100 % | 12 % | S | Subtle doubling. |
 | Mono below | 20–300 Hz | 120 Hz | A | Below this frequency the vocal stays mono. |
+
+### Tone EQ
+
+The second EQ, right **before the Delay**. The corrective EQ straightens the voice; Tone EQ gives it
+**the preset's colour** (Warm, Airy, Dreamy, …). It works like the EQ (up to 8 bands, types,
+Dynamic, Range, Threshold); the tile shows Mix. Without a preset, Style and Character set it; the
+preset curves are in section 8. Tone EQ sits after the compressor, so colour boosts don't change how
+the compressor works, and echoes and reverb get the same colour as the voice.
 
 ### Mix fit
 
@@ -312,6 +365,7 @@ See section 7.
 |---|---|---|---|---|
 | Threshold | −30 to +6 dB | −4 dB | knob, T | How loud the singing must be to duck. 0 dB = your vocal's normal level in that band (measured continuously), −4 dB = ducks at normal singing, positive = only on loud parts. |
 | Ratio | 1–10 : 1 | 2 : 1 | knob | How much it ducks per dB of singing above the threshold (2 : 1 = half a dB). |
+| **M / S** (per band) | | off | graph | Listening to the beat: **M** mutes a band, **S** plays only the soloed bands. For listening only, not saved with the project. |
 | Attack | 5–500 ms | 80 ms | knob | How fast the beat ducks when you start singing. |
 | Release | 30–3000 ms | 400 ms | knob | How fast the beat comes back when you stop. |
 | Bands | 1–8 | 4 (20–150 Hz off, 150 Hz–1 kHz, 1–5 kHz, 5–20 kHz) | graph | The bands split the beat's whole spectrum. **1 band = the whole beat ducks.** |
@@ -372,6 +426,10 @@ in purple. **GR max** above is the largest.
   band may duck (0–12 dB). The value is under the GR ("Limit 3.0"). A band never ducks more.
 - **Band edges:** drag the purple vertical lines between bands left/right.
 - **ON / OFF** above a band switches it.
+- **M (mute)** and **S (solo)** at the bottom of a band: listen to the beat band by band. **S** plays only
+  the soloed bands (green), **M** mutes a band (amber). You hear exactly how the beat ducks in that band
+  and can set Limit and Threshold to match. Solo wins over Mute. For listening only – switch both off
+  when you're done. Adding or removing a band clears M/S.
 - **×** above a band removes it; the neighbouring band takes over its range. The last band can't be removed.
 - **+ Band** splits the widest band in two (max. 8 bands).
 - **1 band** covers the whole spectrum: the whole beat ducks, like a classic sidechain.
@@ -416,22 +474,27 @@ and can be automated. Turn the Link back into a normal VOCALIZER with **Switch b
 ### Preset
 
 A preset is **a goal for the sound**. Pick it in the right panel above Style; the line below tells
-you what it aims for. The preset adapts to your voice: its EQ moves are added to the analysis'
-corrections, everything else (saturation, delay, reverb, stereo) is set to the preset's values.
-Choosing a preset **overwrites the modules, including your edits** (not the added effects or
-Mix fit). Character is added on top of the preset too.
+you what it aims for. The corrective EQ stays as the analysis set it (straightening the voice); the
+preset sets the **Tone EQ** (colour) plus saturation, delay, reverb and stereo. Choosing a preset
+**overwrites the modules, including your edits** (not the added effects or Mix fit). Character is
+added on top of the preset too.
 
-| Preset | Goal |
-|---|---|
-| **None (style only)** | No preset – the analysis and the Style decide. |
-| **Warm vocal** | Thick, soft and close. Body kept, highs rounded off, tube warmth, dark short room. |
-| **Airy vocal** | Open and breathy. Silky top end, tight low end, sibilance under control, light bright space. |
-| **Dreamy vocal** | Floating and wide. Long soft reverb, dotted (1/4 D) echoes, wide doubler. |
-| **Upfront vocal** | In your face. Dense compression, forward presence, Overdrive, almost dry. |
-| **Intimate vocal** | Close and personal, like a whisper in the ear. Natural tone, very little space. |
-| **Big pop vocal** | Polished radio pop. Bright, wide, glued, with a doubler and a shiny reverb. |
-| **Dark & moody** | Dark and emotional. Rolled-off highs, warm saturation, long dark reverb and echoes. |
-| **Radio / Lo-fi** | Old radio or phone. Narrow band, pushed mids, Overdrive, small dark room. |
+| Preset | Goal | Tone EQ curve |
+|---|---|---|
+| **None (style only)** | No preset – the analysis and the Style decide. | from the style |
+| **Warm vocal** | Thick, soft and close. | Low shelf 220 Hz +2.5 · Bell 1 kHz +1.5 · Bell 3.5 kHz −1.5 · High shelf 8 kHz −2 |
+| **Airy vocal** | Open and breathy. | Low cut 110 Hz · 300 Hz −1.5 · 5 kHz +1 · High shelf 10 kHz +4 · 14 kHz +2 |
+| **Dreamy vocal** | Floating and wide. | Low cut 140 Hz · 350 Hz −2 · 3 kHz −1.5 · High shelf 9 kHz +3 · High cut 16 kHz |
+| **Upfront vocal** | In your face. | 250 Hz −2 · 1.2 kHz +1.5 · 3 kHz +3 · High shelf 10 kHz +1.5 |
+| **Intimate vocal** | Close and personal, like a whisper in the ear. | Low shelf 180 Hz +1.5 · 2.5 kHz −1 · 5 kHz +1.5 · High shelf 12 kHz +1 |
+| **Big pop vocal** | Polished radio pop. | Low cut 100 Hz · 300 Hz −1.5 · 1.5 kHz +0.8 · 4 kHz +2 · High shelf 10 kHz +3.5 |
+| **Dark & moody** | Dark and emotional. | Low shelf 200 Hz +2 · 800 Hz +1 · 3 kHz −2 · High shelf 6 kHz −3 · High cut 12 kHz |
+| **Radio / Lo-fi** | Old radio or phone. | Low cut 400 Hz · 800 Hz −2 · 1.5 kHz +5 · High cut 3.5 kHz |
+
+Why these frequencies: **100–300 Hz** is the body of the voice, **200–500 Hz** mud, **800 Hz – 1.5 kHz**
+nasal and "telephone", **3–5 kHz** presence and intelligibility, **10–15 kHz** air. Warm adds body and
+1 kHz and softens the highs, Airy cleans the lows and opens the air, Upfront pushes presence, Dark
+pulls the highs down and Radio keeps only the telephone band 400 Hz – 3.5 kHz with a bump around 1.5 kHz.
 
 ![Preset](images/preset-en.png)
 
@@ -447,7 +510,7 @@ The style sets the target sound – how a vocal is professionally mixed in that 
 | **Rock** | mid-forward | strong compression | Overdrive (more) | 1/8 D delay | medium |
 | **Acoustic** | natural, open | gentle, slow compression | Tube (light) | 1/4 delay, natural space | natural |
 
-The EQ moves the measured balance of your voice towards the style's target.
+The corrective EQ is the same for every style (straightening the voice); the style sets the colour in Tone EQ when no preset is selected.
 
 ### Auto amount
 
@@ -460,7 +523,7 @@ The EQ moves the measured balance of your voice towards the style's target.
 |---|---|
 | Natural | Less saturation, air and effects. |
 | Warm | More saturation, darker top. |
-| Bright | More presence and air. |
+| Bright | More presence and air (in Tone EQ). |
 | Airy | Lots of air, more reverb and delay, wider stereo. |
 
 Changing Style, Auto amount or Character **only recalculates modules you have not edited**
@@ -480,6 +543,9 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 - Mix fit: put the Link on the **bus with the whole backing track**, not on every track.
 - Vocal lost behind the beat? Try Mix fit before turning the vocal up.
 - Muddy reverb? Raise the reverb's **Low cut** to 300–500 Hz.
+- Want to hear what Mix fit does to the beat? Press **S** on one band and toggle the Mix fit switch.
+- Change the colour in **Tone EQ**, not in the corrective EQ – that one keeps the voice flat, even when you switch presets.
+- Vocal jumps in level between verse and chorus? Raise the **Leveler**.
 
 ## 11. Troubleshooting
 
@@ -497,12 +563,20 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 | Mix fit does nothing | Check the Mix fit switch on its tile, Limit > 0, bands switched on, and that both the beat and the vocal play. The green line above the graph shows the status. |
 | Word starts/ends get cut | Lower **Gate** or raise **Gate release**. |
 | Vocal sounds squashed | Lower the compressor **Amount** or **Auto amount**. |
+| Vocal is quiet / held down | **Ceiling** is too low – move it towards −1 to −3 dB. |
+| EQ sounds too "flattened" | Lower the corrective EQ's **Mix** or **Auto amount**; Tone EQ stays. |
+| Beat on the Link is quiet / only part of it plays | Are **M** or **S** on in a Mix fit band? Switch them off. |
 
 ## 12. Technical details
 
 - VST3, 64-bit; Mac universal (arm64 + x86_64), Windows x64.
 - Mono or stereo in, stereo out.
 - Latency: a few samples (saturation oversampling), 0 in Link mode; compensated by the DAW.
+- EQ and Tone EQ: up to 8 bands (Bell, shelves, 24 dB/oct cuts); the analysis measures the long-term
+  spectrum of the sung parts at 1/12 oct, target = half a professional vocal curve + half the voice's
+  own trend; dynamic bands use an in-band detector, 2 : 1, 8 ms attack, 120 ms release.
+- Compressor: Leveler (300 ms RMS, max. ±9 dB, adapts only while singing) → compressor → Ceiling
+  (limiter at the end of the chain, instant attack, 80 ms release).
 - Mix fit: 1–8 bands, Linkwitz-Riley 24 dB/oct crossovers with phase compensation (flat sum);
   compressor curve with a 6 dB soft knee on the vocal's activity relative to its continuously measured
   normal level in the same band; a Limit (max. GR) per band; hold up to 250 ms, two-stage
@@ -516,4 +590,3 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 ### Planned
 
 - Spectral denoiser.
-- Presets.

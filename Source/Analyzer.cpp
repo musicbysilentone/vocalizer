@@ -185,18 +185,160 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
     r.dsFreq   = juce::jlimit (4500.0f, 10000.0f, r.sibFreq);
     r.dsAmount = juce::jlimit (0.15f, 0.9f, (sibRatio + 22.0f) / 16.0f);
     r.cpAmount = juce::jlimit (0.25f, 0.8f, (r.dynRangeDb - 6.0f) / 16.0f);
+    r.cpLevel  = juce::jlimit (0.2f, 0.8f, (r.dynRangeDb - 6.0f) / 14.0f);
+    r.quietDb  = percentile (activeDb, 0.05f);
+
+    // ---- gate: above the background noise, below the quietest singing ----
+    {
+        const float noiseAfter = r.noiseDb + r.inGain, quietAfter = r.quietDb + r.inGain;
+        float g = std::min (noiseAfter + 8.0f, quietAfter - 10.0f);
+        g = std::max (g, noiseAfter + 3.0f);
+        r.gate = noiseAfter < -82.0f ? -80.0f : juce::jlimit (-89.0f, -30.0f, g);
+    }
+
+    // ---- corrective EQ: make the spectrum flat ----
+    // "Flat" for a voice = the long-term spectrum of a well-balanced, professionally mixed vocal.
+    // Target = half that reference curve, half the voice's own 1-octave trend (so the voice keeps
+    // its character); the deviations from it are straightened with up to 7 bands (+ the low cut).
+    {
+        static const float refHz[] = { 100, 150, 200, 300, 500, 800, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 16000 };
+        static const float refDb[] = { -8, -3, -1, 0, 0, -0.5f, -1, -2.5f, -4, -6, -7.5f, -10, -12.5f, -14.5f, -17, -22 };
+        auto ref = [] (double hz)
+        {
+            const int n = (int) (sizeof (refHz) / sizeof (refHz[0]));
+            if (hz <= refHz[0]) return refDb[0];
+            for (int i = 1; i < n; ++i)
+                if (hz <= refHz[i])
+                {
+                    const double t = std::log (hz / refHz[i - 1]) / std::log ((double) refHz[i] / refHz[i - 1]);
+                    return (float) (refDb[i - 1] + t * (refDb[i] - refDb[i - 1]));
+                }
+            return refDb[n - 1];
+        };
+        const double top = std::min (14000.0, sr * 0.42), bottom = std::max (90.0, (double) r.lowCut * 1.4);
+        std::vector<double> gf;
+        for (double f = 40.0; f <= top * 1.06; f *= std::pow (2.0, 1.0 / 12.0)) gf.push_back (f);
+        const int G = (int) gf.size();
+        std::vector<float> meas ((size_t) G), target ((size_t) G), res ((size_t) G, 0.0f);
+        // smoothing: 1/3 octave, but never narrower than +-150 Hz, so the gaps between the
+        // harmonics of the voice are not mistaken for holes in the spectrum
+        for (int i = 0; i < G; ++i)
+        {
+            const double f = gf[(size_t) i];
+            const double lo = std::min (f / 1.122, std::max (20.0, f - 150.0)), hi = std::max (f * 1.122, f + 150.0);
+            meas[(size_t) i] = bandDb (spec, lo, hi);
+        }
+        // align the reference with the voice in the 300 Hz - 3 kHz range
+        double off = 0; int cnt = 0;
+        for (int i = 0; i < G; ++i) if (gf[(size_t) i] >= 300 && gf[(size_t) i] <= 3000) { off += meas[(size_t) i] - ref (gf[(size_t) i]); ++cnt; }
+        off /= std::max (1, cnt);
+        for (int i = 0; i < G; ++i)
+        {
+            double w = 0; int c = 0;
+            for (int j = std::max (0, i - 6); j <= std::min (G - 1, i + 6); ++j) { w += meas[(size_t) j]; ++c; }
+            target[(size_t) i] = (float) (0.5 * (ref (gf[(size_t) i]) + off) + 0.5 * (w / c));
+            if (gf[(size_t) i] >= bottom && gf[(size_t) i] <= top) res[(size_t) i] = meas[(size_t) i] - target[(size_t) i];
+        }
+        r.spectrumDev = res;
+
+        // band 1: the low cut
+        r.eqCount = 0;
+        r.eqBand[r.eqCount++] = { EqLowCut, r.lowCut, 0.0f, 0.7071f, false, 0.0f, -30.0f };
+
+        auto applyBand = [&] (const AnalysisResult::EqBandResult& b)
+        {
+            dsp::Biquad f1, f2; bool two = false;
+            dsp::EqBand eb { b.type, b.freq, b.gain, b.q, false, 0, 0 };
+            dsp::ParamEq::bandFilters (sr, eb, b.gain, f1, f2, two);
+            for (int i = 0; i < G; ++i)
+                if (gf[(size_t) i] >= bottom && gf[(size_t) i] <= top)
+                    res[(size_t) i] += (float) dsp::magDb (f1, gf[(size_t) i], sr) + (two ? dsp::magDb (f2, gf[(size_t) i], sr) : 0.0);
+        };
+        while (r.eqCount < maxEqBands)
+        {
+            int pk = -1; float best = 1.2f;   // smaller deviations are not worth a band
+            for (int i = 0; i < G; ++i) if (std::abs (res[(size_t) i]) > best) { best = std::abs (res[(size_t) i]); pk = i; }
+            if (pk < 0) break;
+            const float v = res[(size_t) pk];
+            int lo = pk, hi = pk;
+            while (lo > 0 && res[(size_t) lo - 1] * v > 0 && std::abs (res[(size_t) lo - 1]) > std::abs (v) * 0.5f) --lo;
+            while (hi < G - 1 && res[(size_t) hi + 1] * v > 0 && std::abs (res[(size_t) hi + 1]) > std::abs (v) * 0.5f) ++hi;
+            // one band per area: nothing within 1/3 octave of a band that is already there
+            bool taken = false;
+            for (int k = 1; k < r.eqCount; ++k) taken = taken || std::abs (std::log2 (gf[(size_t) pk] / r.eqBand[k].freq)) < 1.0 / 3.0;
+            if (taken) { for (int i = std::max (0, pk - 4); i <= std::min (G - 1, pk + 4); ++i) res[(size_t) i] = 0; continue; }
+            const double bw = std::max (1.0 / 3.0, std::log2 (gf[(size_t) hi] / gf[(size_t) lo]));
+            const double pq = std::sqrt (std::pow (2.0, bw)) / (std::pow (2.0, bw) - 1.0);
+            AnalysisResult::EqBandResult b;
+            b.freq = (float) gf[(size_t) pk];
+            b.q = (float) juce::jlimit (0.5, 4.0, pq);
+            b.type = EqBell;
+            if (gf[(size_t) hi] >= top * 0.94 && b.freq > 6000) { b.type = EqHighShelf; b.freq = (float) gf[(size_t) lo]; b.q = 0.7071f; }
+            else if (gf[(size_t) lo] <= bottom * 1.06 && b.freq < 250) { b.type = EqLowShelf; b.freq = (float) gf[(size_t) hi]; b.q = 0.7071f; }
+            const bool sib = b.freq > 4500 && b.freq < 10000;               // the de-esser handles S sounds
+            b.gain = juce::jlimit (sib ? -4.0f : -10.0f, 4.0f, -v);
+            if (b.gain > 0) b.q = std::min (b.q, 2.0f);                     // boosts only wide and gentle
+            applyBand (b);
+            r.eqBand[r.eqCount++] = b;
+            if (std::abs (b.gain) < 0.3f) break;
+        }
+
+        // dynamic bands: a cut whose frequency only jumps out sometimes (resonance on loud notes,
+        // harsh vowels, boomy low notes) is only applied when that frequency is loud
+        std::vector<float> fullDb;
+        for (auto* f : active)
+        {
+            double full = 0;
+            for (int bb = binOf (200); bb <= binOf (std::min (8000.0, sr * 0.45)); ++bb) full += f->power[(size_t) bb];
+            fullDb.push_back ((float) (10.0 * std::log10 (full + 1e-20)));
+        }
+        for (int k = 1; k < r.eqCount; ++k)
+        {
+            auto& b = r.eqBand[k];
+            if (b.type != EqBell || b.gain > -1.0f || b.freq < 150 || b.freq > 9000) continue;
+            const double half = std::pow (2.0, 0.5 / std::max (0.7f, b.q));
+            std::vector<float> rel;
+            for (size_t i = 0; i < active.size(); ++i)
+            {
+                double e = 0;
+                for (int bb = binOf (b.freq / half); bb <= binOf (b.freq * half); ++bb) e += active[i]->power[(size_t) bb];
+                rel.push_back ((float) (10.0 * std::log10 (e + 1e-20)) - fullDb[i]);
+            }
+            const float spread = percentile (rel, 0.90f) - percentile (rel, 0.50f);
+            if (spread < 5.0f) continue;
+            // threshold measured the way the plugin's detector hears it (band-pass + envelope)
+            dsp::Biquad bp; bp.bandpass (sr, b.freq, juce::jlimit (0.5, 6.0, (double) b.q));
+            dsp::Envelope env; env.setTimes (sr, 5.0f, 120.0f);
+            std::vector<float> lv;
+            const int hopS = (int) (sr * 0.02);
+            for (int i = 0; i < n; ++i)
+            {
+                env.process (bp.process (x[i]));
+                if (i % hopS == 0) lv.push_back (dsp::gainToDb (env.y));
+            }
+            std::vector<float> loud;
+            const float floorLv = percentile (lv, 0.3f);
+            for (auto v : lv) if (v > floorLv) loud.push_back (v);
+            b.dyn = true;
+            b.thr = percentile (loud, 0.6f);
+            b.range = -juce::jlimit (2.0f, 9.0f, 0.6f * spread);
+            b.gain *= 0.35f;                     // a little always, the rest only when it jumps out
+        }
+        std::sort (r.eqBand + 1, r.eqBand + r.eqCount, [] (auto& a, auto& b2) { return a.freq < b2.freq; });
+    }
+
     r.valid = true;
     return r;
 }
 
 // ---- persistence ----
 static const char* fieldNames[] = { "relMud", "relPres", "relAir", "levelDb", "noiseDb", "levelLufs", "noiseLufs", "dynRangeDb", "mudFreq", "mudExcessDb", "sibFreq", "lowFreq",
-                                    "inGain", "gate", "lowCut", "mud", "pres", "presFreq", "air", "dsAmount", "dsFreq", "cpAmount" };
+                                    "inGain", "gate", "lowCut", "mud", "pres", "presFreq", "air", "dsAmount", "dsFreq", "cpAmount", "cpLevel", "quietDb" };
 
 static std::vector<float*> fields (AnalysisResult& r)
 {
     return { &r.relMud, &r.relPres, &r.relAir, &r.levelDb, &r.noiseDb, &r.levelLufs, &r.noiseLufs, &r.dynRangeDb, &r.mudFreq, &r.mudExcessDb, &r.sibFreq, &r.lowFreq,
-             &r.inGain, &r.gate, &r.lowCut, &r.mud, &r.pres, &r.presFreq, &r.air, &r.dsAmount, &r.dsFreq, &r.cpAmount };
+             &r.inGain, &r.gate, &r.lowCut, &r.mud, &r.pres, &r.presFreq, &r.air, &r.dsAmount, &r.dsFreq, &r.cpAmount, &r.cpLevel, &r.quietDb };
 }
 
 juce::ValueTree AnalysisResult::toTree() const
@@ -207,6 +349,17 @@ juce::ValueTree AnalysisResult::toTree() const
     auto copy = *this;
     auto f = fields (copy);
     for (size_t i = 0; i < f.size(); ++i) t.setProperty (fieldNames[i], *f[i], nullptr);
+    juce::StringArray bands;
+    for (int k = 0; k < eqCount; ++k)
+    {
+        const auto& b = eqBand[k];
+        bands.add (juce::String (b.type) + " " + juce::String (b.freq) + " " + juce::String (b.gain) + " " + juce::String (b.q) + " "
+                   + juce::String (b.dyn ? 1 : 0) + " " + juce::String (b.range) + " " + juce::String (b.thr));
+    }
+    t.setProperty ("eqBands", bands.joinIntoString (";"), nullptr);
+    juce::StringArray dev;
+    for (auto d : spectrumDev) dev.add (juce::String (d, 2));
+    t.setProperty ("spectrumDev", dev.joinIntoString (" "), nullptr);
     return t;
 }
 
@@ -219,6 +372,28 @@ AnalysisResult AnalysisResult::fromTree (const juce::ValueTree& t)
     for (size_t i = 0; i < f.size(); ++i)
         if (t.hasProperty (fieldNames[i])) *f[i] = (float) t.getProperty (fieldNames[i]);
     r.hasAir = t.getProperty ("hasAir", true);
+    juce::StringArray bands;
+    bands.addTokens (t.getProperty ("eqBands", "").toString(), ";", "");
+    bands.removeEmptyStrings();
+    r.eqCount = 0;
+    for (auto& bs : bands)
+    {
+        juce::StringArray v; v.addTokens (bs, " ", ""); v.removeEmptyStrings();
+        if (v.size() < 7 || r.eqCount >= 8) continue;
+        r.eqBand[r.eqCount++] = { v[0].getIntValue(), v[1].getFloatValue(), v[2].getFloatValue(), v[3].getFloatValue(),
+                                  v[4].getIntValue() != 0, v[5].getFloatValue(), v[6].getFloatValue() };
+    }
+    if (r.valid && r.eqCount == 0)   // project from before 1.7: rebuild the bands from the old suggestions
+    {
+        r.eqBand[r.eqCount++] = { EqLowCut, r.lowCut, 0.0f, 0.7071f, false, 0.0f, -30.0f };
+        if (std::abs (r.mud) > 0.1f) r.eqBand[r.eqCount++] = { EqBell, r.mudFreq, r.mud, 1.0f, false, -6.0f, -30.0f };
+        if (std::abs (r.pres) > 0.1f) r.eqBand[r.eqCount++] = { EqBell, r.presFreq, r.pres, 0.9f, false, -6.0f, -30.0f };
+        if (std::abs (r.air) > 0.1f) r.eqBand[r.eqCount++] = { EqHighShelf, 10000.0f, r.air, 0.7071f, false, -6.0f, -30.0f };
+    }
+    {
+        juce::StringArray dev; dev.addTokens (t.getProperty ("spectrumDev", "").toString(), " ", ""); dev.removeEmptyStrings();
+        for (auto& d : dev) r.spectrumDev.push_back (d.getFloatValue());
+    }
     if (! t.hasProperty ("relMud"))
     {   // project saved by 1.0: derive the tonal balance from the old suggestions
         r.relMud = 3.0f + r.mudExcessDb;

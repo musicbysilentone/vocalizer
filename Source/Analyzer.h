@@ -27,7 +27,15 @@ struct AnalysisResult
     float inGain = 0, gate = -80;
     float lowCut = 80, mud = 0, pres = 0, presFreq = 3200, air = 0;
     float dsAmount = 0.4f, dsFreq = 6500;
-    float cpAmount = 0.5f;
+    float cpAmount = 0.5f, cpLevel = 0.4f;
+    float quietDb = -100;     // quiet singing (5th percentile of the singing parts), dBFS
+
+    // corrective EQ found by the analysis: bands that make the spectrum flat (gains as measured,
+    // dynamic thresholds in dBFS of the raw recording - the input gain is added later)
+    struct EqBandResult { int type = 0; float freq = 1000, gain = 0, q = 1; bool dyn = false; float range = 0, thr = -30; };
+    int eqCount = 0;
+    EqBandResult eqBand[8];
+    std::vector<float> spectrumDev;   // deviation from flat on a 1/12-octave grid (for the analysis page)
 
     juce::ValueTree toTree() const;
     static AnalysisResult fromTree (const juce::ValueTree&);

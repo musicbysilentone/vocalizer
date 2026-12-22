@@ -5,9 +5,9 @@ namespace nv
 {
     enum class Lang { EN = 0, CZ = 1 };
 
-    enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, MixFit, NumModules };
+    enum Module { Input = 0, EQ, DeEss, Comp, Sat, Delay, Reverb, Stereo, MixFit, Tone, NumModules };
 
-    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction, Q, OnOff, Count };
+    enum class Unit { dB, Hz, ms, Percent, Ratio, Note, Plain, SatType, FitMode, Reduction, Q, OnOff, Count, EqType };
 
     struct ParamDef
     {
@@ -47,6 +47,11 @@ namespace nv
     inline constexpr const char* styleNames[] = { "Pop", "R&B", "Hip-hop", "Rock", "Acoustic" };
     inline constexpr const char* satTypeNames[] = { "Tube", "Overdrive" };
     inline constexpr const char* fitModeNames[] = { "Sidechain", "Frequency" };
+    // Parametric EQ (corrective EQ "eq" and the preset-driven Tone EQ "te"): up to 8 bands each
+    inline constexpr int maxEqBands = 8;
+    enum EqType { EqBell = 0, EqLowShelf, EqHighShelf, EqLowCut, EqHighCut, NumEqTypes };
+    juce::String eqParamId (const char* prefix, int band, const char* field);   // "eq3_gain"; band < 0 -> "eq_mix"
+
     // Presets: a goal for the sound; applied on top of the analysis (so they fit any voice)
     struct PresetInfo { const char* en; const char* cz; const char* goalEn; const char* goalCz; };
     inline constexpr int numPresets = 9;   // 0 = none (style only)

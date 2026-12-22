@@ -37,6 +37,7 @@ struct Slot
     std::array<std::atomic<float>, maxFit> vocalActDb {};         // relative to the vocal's normal level
     std::array<std::atomic<float>, maxFit> limitDb {};            // max. gain reduction per band
     std::atomic<int> onMask { 0xfe };                             // bit per band: duck this band
+    std::atomic<int> muteMask { 0 }, soloMask { 0 };              // listening aids (not saved)
     std::atomic<float> thr { -4.f }, ratio { 2.f }, atk { 80.f }, rel { 400.f };
 
     // written by the Link instance (audio thread), shown in the vocal's UI

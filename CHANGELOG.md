@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.7.0 – 2026-12-22
+
+### Novinky / New
+- **Korekční EQ až s 8 pásmy / Corrective EQ with up to 8 bands:** analýza změří dlouhodobé spektrum
+  zpěvu, porovná ho s profesionální vokální křivkou a nedokonalosti narovná (cíl: flat). Pásma jde
+  přidávat dvojklikem, mazat, měnit typ (Bell, Low/High shelf, Low/High cut).
+  The analysis compares the long-term spectrum with a pro vocal curve and straightens it; add bands
+  by double-click, remove them, change their type.
+- **Dynamické pásmo / Dynamic band:** přepínač Dynamic u každého pásma, Range (o kolik dB nahoru/dolů)
+  a Threshold, Q dál nastavitelné; graf ukazuje, o kolik se pásmo právě hýbe. Analýza sama udělá
+  dynamické pásmo z rezonance, která vyskakuje jen někdy.
+  Per-band Dynamic switch with Range (dB up/down) and Threshold, Q still adjustable; the graph shows the live movement.
+- **Tone EQ** těsně před Delayem – barva podle presetu; každý preset má vlastní křivku (Warm: tělo
+  a 1 kHz, Airy: vzduch, Dark: tlumené výšky, Radio: telefonní pásmo, …).
+  A second EQ right before the Delay with a distinct curve for every preset.
+- **Compressor: Leveler a Ceiling / Leveler and Ceiling:** Leveler pomalu dorovná hlasitost frází,
+  Ceiling je strop na konci řetězce, přes který vokál nepřejde.
+  The Leveler evens out phrases, the Ceiling holds the vocal's maximum at the end of the chain.
+- **Mix fit M / S:** mute a solo u každého pásma beatu – slyšíte, jak beat uhýbá.
+  Mute and solo per beat band to hear the ducking.
+- **Gate z analýzy** leží mezi šumem pozadí a nejtišším zpěvem. / The analysed gate sits between the
+  background noise and the quietest singing.
+- **„by silenTone.“** pod logem; v DAW pod vydavatelem silenTone. / "by silenTone." under the logo.
+- **UPDATE ukazuje „Co je nového“** a stáhne instalátor pro váš systém (Mac: instalátor sám odstraní
+  karanténu). / UPDATE shows what's new and downloads the installer for your OS.
+
+### Změny / Changes
+- Pevná pásma EQ Mud / Presence / Air nahradila volná pásma; projekty z 1.6 se převedou samy.
+  The fixed Mud / Presence / Air bands became free bands; 1.6 projects are converted automatically.
+- Výchozí řetězec: … Saturation → Tone EQ → Delay → Reverb → Stereo – **Stereo je poslední, těsně před Mix fit**
+  (i u projektů z 1.6 s původním pořadím); nové efekty se přidávají před Stereo.
+  Default chain: … Tone EQ → Delay → Reverb → Stereo – Stereo last, right before Mix fit (also for 1.6 projects); new effects go before Stereo.
+
 ## 1.6.0 – 2026-12-20
 
 ### Novinky / New

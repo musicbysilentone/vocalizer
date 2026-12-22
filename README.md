@@ -1,8 +1,8 @@
 # VOCALIZER
 
 **Vokální řetězec, který se nastaví sám.** VST3 plugin pro Mac a Windows: poslechne 30 sekund
-samotného vokálu, změří hlas a nastaví gain staging, gate, EQ, de-esser, kompresor, saturaci,
-stereo, delay a reverb. Pak si všechno doladíte – třemi posuvníky, nebo do detailu.
+samotného vokálu, změří hlas a nastaví gain staging, gate, korekční EQ, de-esser, kompresor,
+saturaci, stereo, Tone EQ, delay a reverb. Cíl: **profesionální vokál** – flat spektrum a stálá hlasitost. Pak si všechno doladíte – třemi posuvníky, nebo do detailu.
 
 *A vocal chain that sets itself up. VST3 for Mac and Windows – listens to 30 s of solo vocals and
 configures the whole chain. [English manual →](docs/MANUAL_EN.md)*
@@ -25,12 +25,14 @@ Soukromí a zabezpečení → Přesto otevřít*, Windows v *Další informace �
 Pak v DAW spusťte nové prohledání pluginů.
 
 **Aktualizace:** od verze 1.2 plugin sám zjistí novou verzi a ukáže v hlavičce tlačítko **UPDATE**,
-které stáhne instalátor a otevře ho.
+které stáhne instalátor pro váš systém a otevře ho; instalátor dá plugin, kam patří (na Macu sám
+odstraní karanténu) – nic dalšího řešit nemusíte. *UPDATE downloads the installer for your OS and opens it;
+it installs everything where it belongs (and clears the macOS quarantine flag).*
 
 ## Funkce
 
-- **Automatická analýza 30 s vokálu** – úroveň, šum, dynamika, zahuhlání, sykavky, nejnižší frekvence hlasu.
-- **Řetězec:** Input (gain staging + gate) → EQ → De-esser → Compressor → Saturation → Stereo → Delay → Reverb –
+- **Automatická analýza 30 s vokálu** – úroveň, šum (gate bez šumu z pozadí), spektrum (flat EQ), dynamika, sykavky, nejnižší frekvence hlasu.
+- **Řetězec:** Input (gain staging + gate) → EQ → De-esser → Compressor → Saturation → Tone EQ → Delay → Reverb → Stereo –
   **pořadí měníte přetažením dlaždic**, tlačítkem **+ Přidat efekt** přidáte další EQ, Gate, Compressor, De-esser,
   Saturation, Delay nebo Reverb (až 8, i stejné typy vícekrát, každý s vlastním nastavením).
 - **Auto amount a Character** (Natural / Warm / Bright / Airy) – jedním ovladačem změníte celý mix; ruční úpravy zůstanou.
@@ -42,6 +44,12 @@ které stáhne instalátor a otevře ho.
   1–8 pásem (přidávání, mazání, posouvání hranic; 1 pásmo = celý beat), Threshold, Ratio, Attack, Release,
   u každého pásma Limit (max. GR), zapnutí/vypnutí a živé GR;
   **auto-ladění** si samo poslechne vokál i beat a nastaví ho.
+- **Korekční EQ až s 8 pásmy** – analýza najde nedokonalosti spektra a narovná je; pásma jde přidávat
+  (dvojklik), mazat, měnit typ (Bell, shelfy, Low/High cut) a přepnout na **Dynamic** s nastavitelným
+  Range (o kolik dB nahoru/dolů) a Threshold; graf ukazuje, o kolik se pásmo právě hýbe.
+- **Tone EQ** těsně před Delayem – barva podle presetu (Warm boostne tělo a 1 kHz, Airy vzduch nad 10 kHz, …).
+- **Compressor s Levelerem a Ceilingem** – vokál nepřeskakuje hlasitost a nepřejde přes svoje maximum.
+- **Mix fit M / S** – mute a solo u každého pásma beatu: slyšíte, jak beat uhýbá.
 - **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat,
   **Alt/Option + tažení mění Q**, gain pásem až ±36 dB.
 - **Saturace Tube / Overdrive**, **EQ reverbu** s grafem.

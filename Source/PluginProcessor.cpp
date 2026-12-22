@@ -8,13 +8,10 @@ namespace
 struct Binding { const char* id; float dsp::Settings::* field; };
 const Binding bindings[] = {
     { "in_gain", &dsp::Settings::inGain },     { "in_gate", &dsp::Settings::gate },        { "in_gate_rel", &dsp::Settings::gateRel },
-    { "eq_mix", &dsp::Settings::eqMix },       { "eq_lowcut", &dsp::Settings::lowCut },   { "eq_pres", &dsp::Settings::pres },        { "eq_air", &dsp::Settings::air },
-    { "eq_mud", &dsp::Settings::mud },         { "eq_mud_freq", &dsp::Settings::mudFreq }, { "eq_pres_freq", &dsp::Settings::presFreq },
-    { "eq_air_freq", &dsp::Settings::airFreq }, { "eq_lowcut_q", &dsp::Settings::lowCutQ }, { "eq_mud_q", &dsp::Settings::mudQ },
-    { "eq_pres_q", &dsp::Settings::presQ },    { "eq_air_q", &dsp::Settings::airQ },
     { "rv_lowcut_q", &dsp::Settings::rvLowcutQ }, { "rv_mid_q", &dsp::Settings::rvMidQ }, { "rv_highcut_q", &dsp::Settings::rvHighcutQ },
     { "ds_amount", &dsp::Settings::dsAmount }, { "ds_freq", &dsp::Settings::dsFreq },
     { "cp_amount", &dsp::Settings::cpAmount }, { "cp_speed", &dsp::Settings::cpSpeed },   { "cp_makeup", &dsp::Settings::cpMakeup },
+    { "cp_level", &dsp::Settings::cpLevel },   { "cp_ceiling", &dsp::Settings::cpCeiling },
     { "st_drive", &dsp::Settings::stDrive },   { "st_mix", &dsp::Settings::stMix },        { "st_tone", &dsp::Settings::stTone },    { "st_type", &dsp::Settings::stType },
     { "dl_mix", &dsp::Settings::dlMix },       { "dl_time", &dsp::Settings::dlTime },      { "dl_fb", &dsp::Settings::dlFb },
     { "dl_duck", &dsp::Settings::dlDuck },     { "dl_tone", &dsp::Settings::dlTone },
@@ -53,6 +50,19 @@ VocalizerProcessor::VocalizerProcessor()
     }
     for (int m = 0; m < NumModules; ++m)
         onFlags[m] = apvts.getRawParameterValue (onParamId (m));
+    for (int e = 0; e < 2; ++e)
+    {
+        const char* pre = e == 0 ? "eq" : "te";
+        auto& r = eqRaw[e];
+        r.mix = apvts.getRawParameterValue (eqParamId (pre, -1, "mix"));
+        r.count = apvts.getRawParameterValue (eqParamId (pre, -1, "n"));
+        for (int k = 0; k < maxEqBands; ++k)
+        {
+            int f = 0;
+            for (auto* field : { "type", "freq", "gain", "q", "dyn", "range", "thr" })
+                r.band[k][f++] = apvts.getRawParameterValue (eqParamId (pre, k, field));
+        }
+    }
     pOut = apvts.getRawParameterValue (id::outGain);
 
     apvts.addParameterListener (id::autoAmount, this);
@@ -140,6 +150,7 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             }
             in.thr = sl.thr.load(); in.ratio = sl.ratio.load();
             in.atk = sl.atk.load(); in.rel = sl.rel.load(); in.onMask = sl.onMask.load();
+            in.muteMask = sl.muteMask.load(); in.soloMask = sl.soloMask.load();
         }
         fitProc.process (buffer, in);
         if (idx >= 0)
@@ -187,6 +198,20 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     for (int m = 0; m < NumModules; ++m)
         settings.on[m] = onFlags[m]->load() > 0.5f;
     settings.outGain = pOut->load();
+    for (int e = 0; e < 2; ++e)
+    {
+        auto& dst = e == 0 ? settings.eq : settings.tone;
+        const auto& r = eqRaw[e];
+        dst.mix = r.mix->load();
+        dst.count = juce::jlimit (0, maxEqBands, juce::roundToInt (r.count->load()));
+        for (int k = 0; k < maxEqBands; ++k)
+        {
+            auto& b = dst.band[k];
+            b.type = juce::roundToInt (r.band[k][0]->load());
+            b.freq = r.band[k][1]->load(); b.gain = r.band[k][2]->load(); b.q = r.band[k][3]->load();
+            b.dyn = r.band[k][4]->load() > 0.5f; b.range = r.band[k][5]->load(); b.thr = r.band[k][6]->load();
+        }
+    }
     {
         const auto& ob = orderBufs[orderActive.load (std::memory_order_acquire)];
         settings.orderCount = ob.count;
@@ -239,6 +264,8 @@ void VocalizerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                 sl.count.store (settings.mfCount);
                 sl.thr.store (settings.mfThr); sl.ratio.store (settings.mfRatio);
                 sl.atk.store (settings.mfAtk); sl.rel.store (settings.mfRel); sl.onMask.store (mask);
+                const int nb = settings.mfCount, all = (1 << nb) - 1;
+                sl.muteMask.store (fitMuteMask.load() & all); sl.soloMask.store (fitSoloMask.load() & all);
                 sl.vocalStamp.store (juce::Time::getMillisecondCounterHiRes());
             }
         }
@@ -428,19 +455,15 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
     const auto& ps = presets[juce::jlimit (0, numPresets - 1, juce::roundToInt (getParam (id::preset)))];
     auto pick = [K] (float presetValue, float styleValue) { return presetValue == K ? styleValue : presetValue; };
 
-    // EQ: correct the measured balance towards the style's target
-    const float mudCut  = juce::jlimit (-6.0f, 0.0f, -0.7f * (r.relMud - st.mudT));
-    const float presAdj = juce::jlimit (-2.0f, 6.0f, -0.6f * (r.relPres - st.presT));
-    const float airAdj  = r.hasAir ? juce::jlimit (0.0f, 7.0f, -0.5f * (r.relAir - st.airT)) : 0.0f;
     const float compAmt = juce::jlimit (0.2f, 0.9f, st.comp + (r.valid ? (r.dynRangeDb - 14.0f) / 30.0f : 0.0f));
     const float fx = 0.4f + 0.6f * a;          // how much of the style's effects
 
     std::map<juce::String, float> v = {
         { "in_gain", r.valid ? r.inGain : 0.0f }, { "in_gate", r.valid ? r.gate : -80.0f }, { "in_gate_rel", 80.0f },
-        { "eq_mix", 1.0f }, { "eq_lowcut", lerp (80.0f, r.lowCut) }, { "eq_mud", a * mudCut }, { "eq_mud_freq", r.mudFreq },
-        { "eq_pres", a * presAdj + c.pres }, { "eq_pres_freq", st.presFreq }, { "eq_air", a * airAdj + c.air },
+        { "eq_mix", 1.0f }, { "te_mix", 1.0f },
         { "ds_amount", lerp (0.3f, r.dsAmount + st.deess) }, { "ds_freq", r.dsFreq },
         { "cp_amount", lerp (0.3f, compAmt) }, { "cp_speed", st.speed }, { "cp_makeup", 0.0f },
+        { "cp_level", lerp (0.3f, r.valid ? r.cpLevel : 0.4f) }, { "cp_ceiling", -3.0f },
         { "st_type", st.satType }, { "st_drive", st.drive * fx + c.drive }, { "st_mix", st.satMix }, { "st_tone", c.tone },
         { "dl_mix", st.dlMix * fx + c.dl }, { "dl_time", st.dlTime }, { "dl_fb", st.dlFb }, { "dl_duck", 6.0f }, { "dl_tone", 4000.0f },
         { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
@@ -461,10 +484,6 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
     // preset on top
     {
         auto add = [&v] (const char* k, float d) { v[k] += d; };
-        add ("eq_mud", ps.mud); add ("eq_pres", ps.pres); add ("eq_air", ps.air);
-        v["eq_pres_freq"] = pick (ps.presFreq, v["eq_pres_freq"]);
-        v["eq_air_freq"] = pick (ps.airFreq, 10000.0f);
-        v["eq_lowcut"] = pick (ps.lowCut, v["eq_lowcut"]);
         add ("cp_amount", ps.comp); add ("ds_amount", ps.deess);
         v["st_type"] = pick (ps.satType, v["st_type"]);
         if (ps.drive != K) v["st_drive"] = ps.drive + c.drive;
@@ -483,6 +502,78 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         if (ps.width != K) v["sw_width"] = ps.width + c.width;
         v["sw_double"] = pick (ps.dbl, v["sw_double"]);
     }
+    // ---- corrective EQ (1st EQ): the bands the analysis found to make the spectrum flat ----
+    {
+        struct B { int type; float freq, gain, q; bool dyn; float range, thr; };
+        std::vector<B> bands;
+        if (r.valid && r.eqCount > 0)
+            for (int k = 0; k < r.eqCount; ++k)
+            {
+                const auto& e = r.eqBand[k];
+                bands.push_back ({ e.type, e.type == EqLowCut ? lerp (80.0f, e.freq) : e.freq, a * e.gain, e.q, e.dyn, a * e.range, e.thr + r.inGain });
+            }
+        else bands.push_back ({ EqLowCut, 80.0f, 0.0f, 0.7071f, false, -6.0f, -30.0f });
+        v["eq_n"] = (float) bands.size();
+        for (int k = 0; k < maxEqBands; ++k)
+        {
+            const B b = k < (int) bands.size() ? bands[(size_t) k] : B { EqBell, 1000.0f, 0.0f, 1.0f, false, -6.0f, -30.0f };
+            v[eqParamId ("eq", k, "type")] = (float) b.type;  v[eqParamId ("eq", k, "freq")] = b.freq;
+            v[eqParamId ("eq", k, "gain")] = b.gain;          v[eqParamId ("eq", k, "q")] = b.q;
+            v[eqParamId ("eq", k, "dyn")] = b.dyn ? 1.0f : 0.0f;
+            v[eqParamId ("eq", k, "range")] = b.range;        v[eqParamId ("eq", k, "thr")] = juce::jlimit (-80.0f, 0.0f, b.thr);
+        }
+    }
+
+    // ---- Tone EQ (2nd EQ, right before Delay): the character of the preset (or the style) ----
+    {
+        struct T { int type; float freq, gain, q; };
+        static const std::vector<T> presetTone[numPresets] = {
+            {},
+            // Warm: body (200-250 Hz), a little 1 kHz, rounded harshness and highs
+            { { EqLowShelf, 220, 2.5f, 0.7f }, { EqBell, 1000, 1.5f, 0.7f }, { EqBell, 3500, -1.5f, 1.0f }, { EqHighShelf, 8000, -2.0f, 0.7f } },
+            // Airy: tighter low end, a touch of presence, a lot of air from 10-12 kHz
+            { { EqLowCut, 110, 0, 0.7071f }, { EqBell, 300, -1.5f, 1.0f }, { EqBell, 5000, 1.0f, 0.8f }, { EqHighShelf, 10000, 4.0f, 0.7f }, { EqBell, 14000, 2.0f, 0.7f } },
+            // Dreamy: clear low mids, softened presence, open but soft top
+            { { EqLowCut, 140, 0, 0.7071f }, { EqBell, 350, -2.0f, 0.8f }, { EqBell, 3000, -1.5f, 1.0f }, { EqHighShelf, 9000, 3.0f, 0.7f }, { EqHighCut, 16000, 0, 0.7071f } },
+            // Upfront: less mud, forward mids and presence, a little air
+            { { EqBell, 250, -2.0f, 1.0f }, { EqBell, 1200, 1.5f, 1.0f }, { EqBell, 3000, 3.0f, 0.9f }, { EqHighShelf, 10000, 1.5f, 0.7f } },
+            // Intimate: proximity warmth, breath detail, smooth upper mids
+            { { EqLowShelf, 180, 1.5f, 0.7f }, { EqBell, 2500, -1.0f, 1.0f }, { EqBell, 5000, 1.5f, 0.7f }, { EqHighShelf, 12000, 1.0f, 0.7f } },
+            // Big pop: tight lows, clarity at 4 kHz, polished air
+            { { EqLowCut, 100, 0, 0.7071f }, { EqBell, 300, -1.5f, 1.0f }, { EqBell, 1500, 0.8f, 0.6f }, { EqBell, 4000, 2.0f, 0.8f }, { EqHighShelf, 10000, 3.5f, 0.7f } },
+            // Dark & moody: warm lows and low mids, softened presence, rolled-off top
+            { { EqLowShelf, 200, 2.0f, 0.7f }, { EqBell, 800, 1.0f, 0.8f }, { EqBell, 3000, -2.0f, 0.9f }, { EqHighShelf, 6000, -3.0f, 0.7f }, { EqHighCut, 12000, 0, 0.7071f } },
+            // Radio / Lo-fi: telephone band 400 Hz - 3.5 kHz with a push at 1.5 kHz
+            { { EqLowCut, 400, 0, 0.9f }, { EqBell, 800, -2.0f, 1.0f }, { EqBell, 1500, 5.0f, 1.2f }, { EqHighCut, 3500, 0, 0.9f } },
+        };
+        static const std::vector<T> styleTone[numStyles] = {
+            { { EqBell, 4000, 1.5f, 0.8f }, { EqHighShelf, 10000, 2.5f, 0.7f } },                                     // Pop
+            { { EqLowShelf, 200, 1.0f, 0.7f }, { EqHighShelf, 10000, 2.0f, 0.7f } },                                  // R&B
+            { { EqBell, 350, -1.0f, 1.0f }, { EqBell, 3500, 2.0f, 0.9f }, { EqHighShelf, 9000, 1.5f, 0.7f } },        // Hip-hop
+            { { EqBell, 1000, 1.0f, 0.8f }, { EqBell, 2500, 2.0f, 0.9f } },                                           // Rock
+            { { EqBell, 200, 1.0f, 0.6f }, { EqHighShelf, 10000, 1.5f, 0.7f } },                                      // Acoustic
+        };
+        const int pi = juce::jlimit (0, numPresets - 1, juce::roundToInt (getParam (id::preset)));
+        std::vector<T> t = pi > 0 ? presetTone[pi] : styleTone[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
+        // Character: a bit more presence / air on top
+        bool hasShelf = false;
+        for (auto& b : t)
+        {
+            if (b.type == EqHighShelf) { b.gain += c.air; hasShelf = true; }
+            if (b.type == EqBell && b.freq >= 2000 && b.freq <= 6000) b.gain += c.pres;
+        }
+        if (! hasShelf && std::abs (c.air) > 0.3f && t.size() < (size_t) maxEqBands && pi != 8) t.push_back ({ EqHighShelf, 10000, c.air, 0.7f });
+        v["te_n"] = (float) t.size();
+        for (int k = 0; k < maxEqBands; ++k)
+        {
+            const T b = k < (int) t.size() ? t[(size_t) k] : T { EqBell, 1000.0f, 0.0f, 1.0f };
+            v[eqParamId ("te", k, "type")] = (float) b.type;  v[eqParamId ("te", k, "freq")] = b.freq;
+            v[eqParamId ("te", k, "gain")] = b.gain;          v[eqParamId ("te", k, "q")] = b.q;
+            v[eqParamId ("te", k, "dyn")] = 0.0f;             v[eqParamId ("te", k, "range")] = -6.0f;
+            v[eqParamId ("te", k, "thr")] = -30.0f;
+        }
+    }
+
     // Mix fit tuned by listening to vocal + beat wins over the style defaults
     for (auto& [k, val] : tunedFit) v[k] = val;
 
@@ -669,13 +760,22 @@ void VocalizerProcessor::setStateInformation (const void* data, int size)
         for (auto& t : ord)
         {
             const int it = t.getIntValue();
-            const bool core = it >= Input && it <= Stereo;
+            const bool core = (it >= Input && it <= Stereo) || it == Tone;
             const bool slot = it >= slotItemBase && it < slotItemBase + numSlots && slotTypes[(size_t) (it - slotItemBase)].load() != FxNone;
             if ((core || slot) && ! seen[it] && (int) o.size() < maxOrder) { o.push_back (it); seen[it] = true; }
         }
         // anything missing (old projects): core modules in the default order, then extra slots
         int def[maxOrder]; int cnt = 0;
         dsp::defaultOrder (def, cnt);
+        // the Tone EQ (new in 1.7) goes right before the first delay / reverb
+        if (! seen[Tone] && ! o.empty())
+        {
+            // 1.7 also moved Stereo to the end (right before Mix fit) - only if it sat where 1.6 put it
+            auto st = std::find (o.begin(), o.end(), (int) Stereo);
+            if (st != o.end() && st + 1 != o.end() && (*(st + 1) == Delay || *(st + 1) == Reverb)) { o.erase (st); o.push_back (Stereo); }
+            auto pos = std::find_if (o.begin(), o.end(), [] (int it) { return it == Delay || it == Reverb; });
+            o.insert (pos, Tone); seen[Tone] = true;
+        }
         for (int i = 0; i < cnt; ++i)
             if (! seen[def[i]]) { o.push_back (def[i]); seen[def[i]] = true; }
         for (int k = 0; k < numSlots; ++k)
@@ -842,6 +942,30 @@ void VocalizerProcessor::finishFitTune()
 }
 
 // ------------------------------------------------------------------------------------------------
+// Parametric EQ bands (message thread)
+// ------------------------------------------------------------------------------------------------
+static const char* eqFields[] = { "type", "freq", "gain", "q", "dyn", "range", "thr" };
+
+int VocalizerProcessor::addEqBand (const char* prefix, float freq, float gain)
+{
+    const int n = juce::roundToInt (getParam (eqParamId (prefix, -1, "n")));
+    if (n >= maxEqBands) return -1;
+    const float vals[] = { (float) EqBell, freq, gain, 1.0f, 0.0f, -6.0f, -30.0f };
+    for (int f = 0; f < 7; ++f) setParam (eqParamId (prefix, n, eqFields[f]), vals[f]);
+    setParam (eqParamId (prefix, -1, "n"), (float) (n + 1));
+    return n;
+}
+
+void VocalizerProcessor::removeEqBand (const char* prefix, int band)
+{
+    const int n = juce::roundToInt (getParam (eqParamId (prefix, -1, "n")));
+    if (band < 0 || band >= n) return;
+    for (int k = band; k < n - 1; ++k)
+        for (auto* f : eqFields) setParam (eqParamId (prefix, k, f), getParam (eqParamId (prefix, k + 1, f)));
+    setParam (eqParamId (prefix, -1, "n"), (float) (n - 1));
+}
+
+// ------------------------------------------------------------------------------------------------
 // Mix fit bands: add / remove / move (message thread)
 // ------------------------------------------------------------------------------------------------
 int VocalizerProcessor::getFitBandCount() const { return juce::jlimit (1, link::maxFit, juce::roundToInt (fitCountRaw->load())); }
@@ -876,6 +1000,7 @@ void VocalizerProcessor::setFitBandLayout (int count, const float* xo, const flo
 
 bool VocalizerProcessor::addFitBand()
 {
+    fitMuteMask.store (0); fitSoloMask.store (0);
     const int n = getFitBandCount();
     if (n >= link::maxFit) return false;
     float xo[link::maxFit - 1], lim[link::maxFit], on[link::maxFit];
@@ -901,6 +1026,7 @@ bool VocalizerProcessor::addFitBand()
 
 bool VocalizerProcessor::removeFitBand (int band)
 {
+    fitMuteMask.store (0); fitSoloMask.store (0);
     const int n = getFitBandCount();
     if (n <= 1 || band < 0 || band >= n) return false;
     float xo[link::maxFit - 1], lim[link::maxFit], on[link::maxFit];
@@ -973,7 +1099,10 @@ int VocalizerProcessor::addEffect (int type, int insertAt)
         {
             setSlotTypeInternal (k, type, true);
             const int item = slotItemBase + k;
-            if (insertAt < 0 || insertAt > (int) order.size()) order.push_back (item);
+            // "at the end" = before Stereo when Stereo closes the chain (it stays right before Mix fit)
+            if (insertAt < 0 || insertAt > (int) order.size())
+                insertAt = (! order.empty() && order.back() == Stereo) ? (int) order.size() - 1 : (int) order.size();
+            if (insertAt == (int) order.size()) order.push_back (item);
             else order.insert (order.begin() + insertAt, item);
             publishOrder();
             return item;
@@ -1008,11 +1137,25 @@ int VocalizerProcessor::duplicateItem (int item)
     switch (item)
     {
         case EQ:
+        case Tone:
+        {
+            // the parametric EQ -> an extra EQ: low cut, the first two bells, the high shelf, high cut
             type = FxEQ;
-            vals = { { 0, g ("eq_lowcut") }, { 1, g ("eq_mud_freq") }, { 2, g ("eq_mud") }, { 3, g ("eq_mud_q") },
-                     { 4, g ("eq_pres_freq") }, { 5, g ("eq_pres") }, { 6, g ("eq_pres_q") },
-                     { 7, g ("eq_air_freq") }, { 8, g ("eq_air") }, { 9, g ("eq_air_q") }, { 11, g ("eq_mix") } };
+            const char* pre = item == EQ ? "eq" : "te";
+            const int nb = juce::roundToInt (g (eqParamId (pre, -1, "n").toRawUTF8()));
+            int bell = 0;
+            vals = { { 0, 20.0f }, { 10, 20000.0f }, { 11, g (eqParamId (pre, -1, "mix").toRawUTF8()) } };
+            for (int k = 0; k < nb; ++k)
+            {
+                auto f = [&] (const char* field) { return g (eqParamId (pre, k, field).toRawUTF8()); };
+                const int t = juce::roundToInt (f ("type"));
+                if (t == EqLowCut) vals.push_back ({ 0, f ("freq") });
+                else if (t == EqHighCut) vals.push_back ({ 10, f ("freq") });
+                else if (t == EqHighShelf) { vals.push_back ({ 7, f ("freq") }); vals.push_back ({ 8, f ("gain") }); vals.push_back ({ 9, f ("q") }); }
+                else if (bell < 2) { const int o = bell++ * 3; vals.push_back ({ 1 + o, f ("freq") }); vals.push_back ({ 2 + o, f ("gain") }); vals.push_back ({ 3 + o, f ("q") }); }
+            }
             break;
+        }
         case Input:
             type = FxGate;
             vals = { { 0, g ("in_gate") }, { 1, 30.0f }, { 3, g ("in_gate_rel") }, { 4, g ("in_gain") } };

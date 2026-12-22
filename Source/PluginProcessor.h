@@ -100,10 +100,20 @@ public:
     float getFitEdge (int index) const;          // 0 = 20 Hz, count = 20 kHz, between: crossovers
     bool addFitBand();                           // splits the widest band
     bool removeFitBand (int band);               // the neighbour takes over its range
+    // ---------- parametric EQs ("eq" corrective, "te" Tone): add / remove bands ----------
+    int addEqBand (const char* prefix, float freq, float gain);   // returns the new band, -1 when 8 are in use
+    void removeEqBand (const char* prefix, int band);
+
+    // listening aids for the beat (not saved with the project)
+    std::atomic<int> fitMuteMask { 0 }, fitSoloMask { 0 };
+    void toggleFitMute (int band) { fitMuteMask.fetch_xor (1 << band); }
+    void toggleFitSolo (int band) { fitSoloMask.fetch_xor (1 << band); }
     int getOwnSlot() const { return ownSlot; }
     juce::String getTrackName() const { return trackName; }
 
     // ---------- meters ----------
+    void setParam (const juce::String& id, float value);   // real units, one undo gesture
+    float getParam (const juce::String& id) const;
     std::atomic<float> inPeak { 0 }, outPeak { 0 };
     nv::dsp::LoudnessMeter inLoud, outLoud;   // momentary LUFS
     nv::dsp::Chain chain;
@@ -112,8 +122,6 @@ public:
 private:
     void parameterChanged (const juce::String&, float) override;
     void handleAsyncUpdate() override;
-    void setParam (const juce::String& id, float value);
-    float getParam (const juce::String& id) const;
 
     struct Raw { std::atomic<float>* p[80] {}; } raw;
     std::atomic<float>* slotRaw[nv::numSlots][nv::slotParams] {};
@@ -137,6 +145,7 @@ private:
     std::atomic<float>* fitLimitRaw[nv::link::maxFit] {};
     std::atomic<float>* fitXoverRaw[nv::link::maxFit - 1] {};
     std::atomic<float>* fitCountRaw = nullptr;
+    struct EqRaw { std::atomic<float>* mix = nullptr; std::atomic<float>* count = nullptr; std::atomic<float>* band[nv::maxEqBands][7] {}; } eqRaw[2];
     void setFitBandLayout (int count, const float* xo, const float* lim, const float* on);
     bool presetApplying = false;
     std::atomic<double> lastBpm { 120.0 };

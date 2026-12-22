@@ -20,7 +20,24 @@ namespace nv::ui
 // Update check (same as GUNMAN): once per DAW session, ask GitHub for the latest release.
 // If it is newer, the editor shows an UPDATE button that downloads the zip for this OS.
 // ------------------------------------------------------------------------------------------------
-struct UpdateInfo { String version, pageUrl, assetUrl, assetName; };
+struct UpdateInfo { String version, pageUrl, assetUrl, assetName, notes; };
+
+// short plain-text "what's new" from the release notes (markdown): the bullet lines of the first list
+static String releaseHighlights (const String& md)
+{
+    StringArray lines, out;
+    lines.addLines (md);
+    for (auto l : lines)
+    {
+        l = l.trim();
+        if (! (l.startsWith ("- ") || l.startsWith ("* "))) { if (! out.isEmpty() && l.isEmpty()) break; continue; }
+        l = l.substring (2).replace ("**", "").replace ("`", "");
+        if (l.contains (" / ")) l = l.upToFirstOccurrenceOf (" / ", false, false);   // CZ / EN -> first language
+        out.add (String::fromUTF8 ("\xe2\x80\xa2 ") + l.trim());
+        if (out.size() >= 6) break;
+    }
+    return out.joinIntoString ("\n");
+}
 
 static bool isNewerVersion (const String& remote, const String& local)
 {
@@ -44,7 +61,8 @@ static void checkForUpdateOnce()
     // offline tests: no network; VOCALIZER_FAKE_UPDATE=<version> simulates a newer release
     if (auto fake = SystemStats::getEnvironmentVariable ("VOCALIZER_FAKE_UPDATE", {}); fake.isNotEmpty())
     {
-        sessionUpdate() = { fake, "https://github.com/" VOCALIZER_UPDATE_REPO "/releases", {}, {} };
+        sessionUpdate() = { fake, "https://github.com/" VOCALIZER_UPDATE_REPO "/releases", {}, {},
+                            String::fromUTF8 ("\xe2\x80\xa2 Test release notes") };
         updateCheckState() = 2;
     }
     return;
@@ -64,7 +82,7 @@ static void checkForUpdateOnce()
             const auto tag = json["tag_name"].toString();
             if (tag.isNotEmpty() && isNewerVersion (tag, VOCALIZER_VERSION))
             {
-                info = { tag.trimCharactersAtStart ("vV"), json["html_url"].toString(), {}, {} };
+                info = { tag.trimCharactersAtStart ("vV"), json["html_url"].toString(), {}, {}, releaseHighlights (json["body"].toString()) };
                #if JUCE_MAC
                 const String want ("macOS");
                #else
@@ -664,7 +682,7 @@ private:
 // ------------------------------------------------------------------------------------------------
 // Detail panel: picture of what the selected module / effect does + its controls
 // ------------------------------------------------------------------------------------------------
-class DetailPanel : public Component, private ComboBox::Listener
+class DetailPanel : public Component, public SettableTooltipClient, private ComboBox::Listener
 {
 public:
     explicit DetailPanel (VocalizerProcessor& proc) : p (proc)
@@ -689,21 +707,58 @@ public:
         addBandBtn.setColour (TextButton::textColourOffId, col::accentLt);
         addBandBtn.onClick = [this] { p.addFitBand(); repaint(); };
         addChildComponent (addBandBtn);
+        for (const char* t : { "Bell", "Low shelf", "High shelf", "Low cut", "High cut" }) typeBox.addItem (t, typeBox.getNumItems() + 1);
+        addChildComponent (typeBox);
+        dynBtn.setClickingTogglesState (true);
+        dynBtn.getProperties().set ("style", "ghost");
+        dynBtn.getProperties().set ("fontSize", 12.0);
+        dynBtn.setColour (TextButton::buttonOnColourId, col::accent);
+        addChildComponent (dynBtn);
+        removeBandBtn.getProperties().set ("style", "ghost");
+        removeBandBtn.getProperties().set ("fontSize", 12.0);
+        removeBandBtn.onClick = [this] { if (eqPre != nullptr && selBand >= 0) { p.removeEqBand (eqPre, selBand); selBand = std::max (0, selBand - 1); rebuildEq(); } };
+        addChildComponent (removeBandBtn);
     }
 
     void rebuild (int newItem, bool advanced, Lang l)
     {
-        item = newItem; adv = advanced; lang = l;
+        if (newItem != item) selBand = 0;
+        item = newItem; adv = advanced; advRequested = advanced; lang = l;
         slot = item >= slotItemBase ? item - slotItemBase : -1;
         module = slot >= 0 ? -1 : item;
         if (module == MixFit) adv = true;     // Mix fit always shows its compressor knobs
+        eqPre = module == EQ ? "eq" : module == Tone ? "te" : nullptr;
+        if (eqPre != nullptr) adv = true;     // parametric EQ: the selected band's knobs
         fxType = slot >= 0 ? p.getSlotType (slot) : FxNone;
         atts.clear(); sliders.clear(); shown.clear(); shownIds.clear();
         bigAtt.reset(); bigKnob.reset(); segment.reset(); bigDef = nullptr;
         specPre.clear(); specPost.clear();
         resetBtn.setButtonText (tr (slot >= 0 ? "resetFx" : "resetAuto", lang));
 
-        if (slot < 0)
+        typeAtt.reset(); dynAtt.reset();
+        typeBox.setVisible (false); dynBtn.setVisible (false); removeBandBtn.setVisible (false);
+        if (eqPre != nullptr)
+        {
+            const int nb = eqCount();
+            selBand = nb == 0 ? -1 : jlimit (0, nb - 1, selBand);
+            if (selBand >= 0)
+            {
+                for (auto* f : { "freq", "gain", "q", "range", "thr" })
+                {
+                    const auto pid = eqParamId (eqPre, selBand, f);
+                    shown.push_back (findDef (pid)); shownIds.push_back (pid);
+                }
+                typeAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, eqParamId (eqPre, selBand, "type"), typeBox);
+                dynAtt = std::make_unique<ButtonAtt> (p.apvts, eqParamId (eqPre, selBand, "dyn"), dynBtn);
+                typeBox.setVisible (true); dynBtn.setVisible (true); removeBandBtn.setVisible (true);
+                dynBtn.setButtonText (tr ("dynamic", lang));
+                dynBtn.setTooltip (tr ("dynTip", lang));
+                removeBandBtn.setButtonText (tr ("removeBand", lang));
+            }
+            const auto mixId = eqParamId (eqPre, -1, "mix");
+            shown.push_back (findDef (mixId)); shownIds.push_back (mixId);
+        }
+        else if (slot < 0)
         {
             for (auto* d : paramsOf (module))
                 if ((adv || d->simple) && d->unit != Unit::SatType && d->unit != Unit::FitMode && d->unit != Unit::OnOff && d->unit != Unit::Count
@@ -741,6 +796,7 @@ public:
         if (module == Sat)    segment = std::make_unique<ParamSegment> (p, "st_type", std::initializer_list<const char*> { "Tube", "Overdrive" });
         if (fxType == FxSat)  segment = std::make_unique<ParamSegment> (p, slotParamId (slot, 1), std::initializer_list<const char*> { "Tube", "Overdrive" });
         if (segment) addAndMakeVisible (*segment);
+        if (module != MixFit) setTooltip ({});
         sourceBox.setVisible (module == MixFit);
         fitAutoBtn.setVisible (module == MixFit);
         fitAutoBtn.setTooltip (tr ("fitAutoTip", lang));
@@ -785,6 +841,21 @@ public:
             computeSpectrum (p.chain.tapPreEq, specPre);
             computeSpectrum (p.chain.tapPostEq, specPost);
         }
+        else if (module == Tone)
+        {
+            computeSpectrum (p.chain.tapPreTone, specPre);
+            computeSpectrum (p.chain.tapPostTone, specPost);
+        }
+        if (eqPre != nullptr && selBand >= 0 && sliders.size() >= 5)
+        {
+            const int t = roundToInt (get (eqParamId (eqPre, selBand, "type").toRawUTF8()));
+            const bool gainT = dsp::ParamEq::hasGain (t), dyn = get (eqParamId (eqPre, selBand, "dyn").toRawUTF8()) > 0.5f;
+            sliders[1]->setEnabled (gainT);
+            dynBtn.setEnabled (gainT);
+            sliders[3]->setEnabled (gainT && dyn);
+            sliders[4]->setEnabled (gainT && dyn);
+        }
+        if (eqPre != nullptr && selBand >= eqCount()) rebuildEq();
         else if (fxType == FxEQ)
         {
             computeSpectrum (p.chain.fx[slot].tapPre, specPre);
@@ -798,6 +869,7 @@ public:
             fitAutoBtn.setVisible (linked);
             addBandBtn.setVisible (linked);
             addBandBtn.setEnabled (p.getFitBandCount() < link::maxFit);
+            setTooltip (tr ("msTip", lang));
         }
     }
 
@@ -811,7 +883,7 @@ public:
         const String title = itemName (p, item, lang);
         g.drawText (title, pad, 16, 300, 30, Justification::centredLeft);
         const float tw = GlyphArrangement::getStringWidth (sans (20.0f, true), title);
-        const bool isEq = module == EQ || fxType == FxEQ;
+        const bool isEq = module == EQ || module == Tone || fxType == FxEQ;
         if (module != MixFit && ! isEq)
         {
             g.setFont (sans (13.0f));
@@ -829,13 +901,23 @@ public:
         g.setColour (col::bg);
         g.fillRoundedRectangle (visual, 8.0f);
         nodes.clear();
-        if (module == EQ) drawEq (g);
+        if (eqPre != nullptr) drawParamEq (g);
         else if (fxType == FxEQ) drawFxEq (g);
         else if (module == Reverb) drawReverbEq (g);
         else if (fxType == FxReverb) drawFxReverb (g);
         else if (module == Input) drawInput (g);
         else if (module == MixFit) drawFit (g);
         else drawPlain (g);
+
+        if (eqPre != nullptr)
+        {
+            g.setFont (sans (13.0f, true)); g.setColour (col::text);
+            if (selBand >= 0)
+                g.drawText (tr ("bandN", lang) + " " + String (selBand + 1), pad, typeBox.getY(), 84, 26, Justification::centredLeft);
+            g.setFont (sans (11.5f)); g.setColour (col::muted);
+            g.drawText (tr ("eqNoBand", lang), removeBandBtn.getRight() + 16, typeBox.getY(), getWidth() - removeBandBtn.getRight() - 16 - pad, 26,
+                        Justification::centredRight);
+        }
 
         // labels + values of the controls
         for (size_t i = 0; i < sliders.size(); ++i)
@@ -882,7 +964,15 @@ public:
         fitAutoBtn.setBounds ((int) visual.getRight() - 20 - 150, (int) visual.getY() + 12, 150, 26);
         addBandBtn.setBounds (fitAutoBtn.getX() - 10 - 100, fitAutoBtn.getY(), 100, 26);
 
-        const int top = (int) visual.getBottom() + 14;
+        int top = (int) visual.getBottom() + 14;
+        if (eqPre != nullptr)
+        {
+            const int y = top - 2;
+            typeBox.setBounds (pad + 86, y, 130, 26);
+            dynBtn.setBounds (typeBox.getRight() + 8, y, 100, 26);
+            removeBandBtn.setBounds (dynBtn.getRight() + 8, y, 130, 26);
+            top += 34;
+        }
         if (adv)
         {
             const int perRow = twoRows ? (count + 1) / 2 : count;
@@ -911,7 +1001,8 @@ public:
             auto cur = MouseCursor::NormalCursor;
             for (int b = 0; b < nb; ++b)
             {
-                if (pillRects[(size_t) b].contains (e.position) || (nb > 1 && closeRects[(size_t) b].contains (e.position))) cur = MouseCursor::PointingHandCursor;
+                if (pillRects[(size_t) b].contains (e.position) || (nb > 1 && closeRects[(size_t) b].contains (e.position))
+                    || muteRects[(size_t) b].contains (e.position) || soloRects[(size_t) b].contains (e.position)) cur = MouseCursor::PointingHandCursor;
                 else if (colRects[(size_t) b].contains (e.position)) cur = MouseCursor::UpDownResizeCursor;
             }
             for (int i = 0; i + 1 < nb; ++i)
@@ -933,6 +1024,8 @@ public:
             const int nb = p.getFitBandCount();
             for (int b = 0; b < nb; ++b)
             {
+                if (muteRects[(size_t) b].contains (e.position)) { p.toggleFitMute (b); repaint(); return; }
+                if (soloRects[(size_t) b].contains (e.position)) { p.toggleFitSolo (b); repaint(); return; }
                 if (closeRects[(size_t) b].contains (e.position) && nb > 1) { p.removeFitBand (b); repaint(); return; }
                 if (pillRects[(size_t) b].contains (e.position))
                 {
@@ -964,6 +1057,11 @@ public:
             return;
         }
         dragNode = hitNode (e.position);
+        if (eqPre != nullptr)
+        {
+            if (e.mods.isPopupMenu()) { eqMenu (dragNode, e.position); dragNode = -1; return; }
+            if (dragNode >= 0 && dragNode != selBand) { selBand = dragNode; const int keep = dragNode; rebuildEq(); dragNode = keep; }
+        }
         if (dragNode < 0) return;
         dragNodeData = nodes[(size_t) dragNode];
         dragRange = graphRange;
@@ -1050,6 +1148,7 @@ public:
     void mouseDoubleClick (const MouseEvent& e) override
     {
         const int n = hitNode (e.position);
+        if (n < 0 && eqPre != nullptr && graphArea().contains (e.position)) { addEqBandAt (e.position); return; }
         if (n < 0) return;
         const auto nd = nodes[(size_t) n];
         for (auto* np : { &nd.x, &nd.y, &nd.q })
@@ -1071,7 +1170,7 @@ private:
     };
     struct NodeData { float px = 0, py = 0; NodeParam x, y, q; float yScale = 1; String label; };
 
-    NodeParam core (const char* id) const { return { id, nullptr }; }
+    NodeParam core (const String& id) const { return { id, nullptr }; }
     NodeParam fxp (int j) const { return { slotParamId (slot, j), &fxSpec (fxType).params[(size_t) j] }; }
     const ParamDef* npDef (const NodeParam& n) const { return n.fx != nullptr ? n.fx : findDef (n.pid); }
     float npGet (const NodeParam& n) const
@@ -1086,6 +1185,47 @@ private:
         v = jlimit (d->min, d->max, v);
         if (auto* prm = p.apvts.getParameter (n.pid))
             prm->setValueNotifyingHost (n.fx != nullptr ? fxToNorm (*n.fx, v) : prm->convertTo0to1 (v));
+    }
+
+    void addEqBandAt (Point<float> pos)
+    {
+        const auto v = graphArea();
+        const float f = 20.0f * std::pow (10.0f, 3.0f * jlimit (0.0f, 1.0f, (pos.x - v.getX()) / v.getWidth()));
+        const float mix = std::max (0.05f, get (eqParamId (eqPre, -1, "mix").toRawUTF8()));
+        const float db = (float) ((v.getCentreY() - pos.y) / (v.getHeight() * 0.5f) * graphRange) / mix;
+        const int made = p.addEqBand (eqPre, f, jlimit (-36.0f, 36.0f, std::round (db * 2.0f) / 2.0f));
+        if (made < 0) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "VOCALIZER", tr ("eqFull", lang)); return; }
+        selBand = made;
+        rebuildEq();
+    }
+
+    void eqMenu (int band, Point<float> pos)
+    {
+        PopupMenu m;
+        if (band >= 0)
+        {
+            const auto b = eqBandAt (band);
+            static const char* names[] = { "Bell", "Low shelf", "High shelf", "Low cut", "High cut" };
+            for (int t = 0; t < NumEqTypes; ++t) m.addItem (10 + t, names[t], true, b.type == t);
+            m.addSeparator();
+            m.addItem (2, tr ("dynamic", lang), dsp::ParamEq::hasGain (b.type), b.dyn);
+            m.addSeparator();
+            m.addItem (1, tr ("removeBand", lang));
+        }
+        else m.addItem (3, tr ("addBand", lang), eqCount() < maxEqBands);
+        Component::SafePointer<DetailPanel> safe (this);
+        const char* pre = eqPre;
+        m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (Rectangle<int> ((int) pos.x, (int) pos.y, 1, 1))),
+                         [safe, band, pos, pre] (int r)
+        {
+            if (safe == nullptr || r == 0 || safe->eqPre != pre) return;
+            auto& pr = safe->p;
+            if (r == 1) { pr.removeEqBand (pre, band); safe->selBand = std::max (0, band - 1); safe->rebuildEq(); }
+            else if (r == 2) pr.setParam (eqParamId (pre, band, "dyn"), safe->eqBandAt (band).dyn ? 0.0f : 1.0f);
+            else if (r == 3) safe->addEqBandAt (pos);
+            else if (r >= 10) pr.setParam (eqParamId (pre, band, "type"), (float) (r - 10));
+            safe->repaint();
+        });
     }
 
     void anchor (const MouseEvent& e)
@@ -1312,34 +1452,104 @@ private:
     dsp::Settings eqSettings() const
     {
         dsp::Settings s;
-        s.eqMix = get ("eq_mix"); s.lowCut = get ("eq_lowcut"); s.lowCutQ = get ("eq_lowcut_q");
-        s.mud = get ("eq_mud"); s.mudFreq = get ("eq_mud_freq"); s.mudQ = get ("eq_mud_q");
-        s.pres = get ("eq_pres"); s.presFreq = get ("eq_pres_freq"); s.presQ = get ("eq_pres_q");
-        s.air = get ("eq_air"); s.airFreq = get ("eq_air_freq"); s.airQ = get ("eq_air_q");
         s.rvLowcut = get ("rv_lowcut"); s.rvLowcutQ = get ("rv_lowcut_q"); s.rvHighcut = get ("rv_highcut"); s.rvHighcutQ = get ("rv_highcut_q");
         s.rvMid = get ("rv_mid"); s.rvMidFreq = get ("rv_mid_freq"); s.rvMidQ = get ("rv_mid_q");
         return s;
     }
 
-    // --- core EQ: live spectrum before/after + EQ curve with draggable points ---
-    void drawEq (Graphics& g)
+    dsp::EqBand eqBandAt (int k) const
+    {
+        auto f = [&] (const char* field) { return get (eqParamId (eqPre, k, field).toRawUTF8()); };
+        dsp::EqBand b;
+        b.type = roundToInt (f ("type")); b.freq = f ("freq"); b.gain = f ("gain"); b.q = f ("q");
+        b.dyn = f ("dyn") > 0.5f; b.range = f ("range"); b.thr = f ("thr");
+        return b;
+    }
+
+    // --- corrective EQ / Tone EQ: spectrum + curve + up to 8 points; dynamic bands show how far
+    //     they may go (bracket = Range) and where they are right now (dot + number) ---
+    void drawParamEq (Graphics& g)
     {
         const double sr = 48000.0;
-        const bool on = get ("eq_on") > 0.5f;
-        const auto s = eqSettings();
-        dsp::Biquad h1, h2, mud, pres, air;
-        dsp::Chain::eqFilters (sr, s, h1, h2, mud, pres, air);
-        auto mag = [&] (double f) { return magOf ({ &h1, &h2, &mud, &pres, &air }, f, sr); };
-        updateRange (mag, { s.mud * s.eqMix, s.pres * s.eqMix, s.air * s.eqMix });
+        const bool on = get (module == EQ ? "eq_on" : "te_on") > 0.5f;
+        const int nb = eqCount();
+        const float mix = get (eqParamId (eqPre, -1, "mix").toRawUTF8());
+        auto& peq = module == EQ ? p.chain.corrEq : p.chain.toneEq;
+        dsp::Biquad fs[maxEqBands][2], fl[maxEqBands][2];
+        bool two[maxEqBands] {}, twoL[maxEqBands] {};
+        dsp::EqBand bands[maxEqBands];
+        bool anyDyn = false;
+        float gains[maxEqBands] {};
+        for (int k = 0; k < nb; ++k)
+        {
+            bands[k] = eqBandAt (k);
+            const float d = bands[k].dyn ? peq.dynDb[k].load() : 0.0f;
+            anyDyn = anyDyn || std::abs (d) > 0.05f;
+            dsp::ParamEq::bandFilters (sr, bands[k], bands[k].gain * mix, fs[k][0], fs[k][1], two[k]);
+            dsp::ParamEq::bandFilters (sr, bands[k], (bands[k].gain + d) * mix, fl[k][0], fl[k][1], twoL[k]);
+            gains[k] = dsp::ParamEq::hasGain (bands[k].type) ? bands[k].gain * mix : 0.0f;
+        }
+        auto magStatic = [&] (double f)
+        {
+            double m = 0;
+            for (int k = 0; k < nb; ++k) { m += dsp::magDb (fs[k][0], f, sr); if (two[k]) m += dsp::magDb (fs[k][1], f, sr); }
+            return m;
+        };
+        auto magLive = [&] (double f)
+        {
+            double m = 0;
+            for (int k = 0; k < nb; ++k) { m += dsp::magDb (fl[k][0], f, sr); if (twoL[k]) m += dsp::magDb (fl[k][1], f, sr); }
+            return m;
+        };
+        updateRange (magStatic, { gains[0], gains[1], gains[2], gains[3], gains[4], gains[5], gains[6], gains[7] });
         drawGrid (g);
         drawSpectrum (g, on);
-        const float mix = s.eqMix;
-        drawCurveAndNodes (g, mag, on, {
-            { 0, 0, core ("eq_lowcut"), {}, core ("eq_lowcut_q"), 0.0f, "1" },
-            { 0, 0, core ("eq_mud_freq"), core ("eq_mud"), core ("eq_mud_q"), mix, "2" },
-            { 0, 0, core ("eq_pres_freq"), core ("eq_pres"), core ("eq_pres_q"), mix, "3" },
-            { 0, 0, core ("eq_air_freq"), core ("eq_air"), core ("eq_air_q"), mix, "4" } });
-        if (on) drawExtremes (g, mag, std::max (40.0, (double) s.lowCut * 1.6));
+        std::vector<NodeData> pts;
+        for (int k = 0; k < nb; ++k)
+        {
+            const bool gainT = dsp::ParamEq::hasGain (bands[k].type);
+            pts.push_back ({ 0, 0, core (eqParamId (eqPre, k, "freq")), gainT ? core (eqParamId (eqPre, k, "gain")) : NodeParam {},
+                             core (eqParamId (eqPre, k, "q")), gainT ? mix : 0.0f, String (k + 1) });
+        }
+        drawCurveAndNodes (g, magStatic, on, pts);
+        const auto v = graphArea();
+        if (on && anyDyn)   // the curve as it is right now (dynamic bands moved)
+        {
+            Path live; bool first = true;
+            for (float x = v.getX(); x <= v.getRight(); x += 2.0f)
+            {
+                const double f = 20.0 * std::pow (10.0, 3.0 * (x - v.getX()) / v.getWidth());
+                const float y = jlimit (v.getY(), v.getBottom(), yOfDb (magLive (f)));
+                if (first) { live.startNewSubPath (x, y); first = false; } else live.lineTo (x, y);
+            }
+            g.setColour (col::amber.withAlpha (0.8f));
+            g.strokePath (live, PathStrokeType (1.4f));
+        }
+        for (int k = 0; k < nb && k < (int) nodes.size(); ++k)
+        {
+            const auto& nd = nodes[(size_t) k];
+            if (k == selBand)
+            {
+                g.setColour (col::accentLt);
+                g.drawEllipse (nd.px - 14, nd.py - 14, 28, 28, 1.2f);
+            }
+            if (! (bands[k].dyn && dsp::ParamEq::hasGain (bands[k].type))) continue;
+            // bracket from the static gain to static + Range, and the live position
+            const float y0 = nd.py, y1 = jlimit (v.getY() + 2, v.getBottom() - 2, yOfDb (magStatic (bands[k].freq) + bands[k].range * mix));
+            const float d = peq.dynDb[k].load();
+            const float yl = jlimit (v.getY() + 2, v.getBottom() - 2, yOfDb (magStatic (bands[k].freq) + d * mix));
+            const float bx = nd.px + 15;
+            g.setColour (col::amber.withAlpha (0.55f));
+            g.drawLine (bx, y0, bx, y1, 1.5f);
+            g.drawLine (bx - 4, y1, bx + 4, y1, 1.5f);
+            g.setColour (col::amber);
+            g.fillEllipse (bx - 3.5f, yl - 3.5f, 7, 7);
+            g.setFont (mono (10.0f));
+            g.drawText ("D", Rectangle<float> (nd.px - 6, nd.py - 26, 12, 11), Justification::centred);
+            if (std::abs (d) > 0.05f)
+                g.drawText ((d > 0 ? "+" : u8 ("\xe2\x88\x92")) + String (std::abs (d), 1), Rectangle<float> (bx + 6, yl - 7, 44, 14), Justification::centredLeft);
+        }
+        if (on && nb > 0) drawExtremes (g, magStatic, 40.0);
         drawFreqLabels (g, true);
     }
 
@@ -1582,7 +1792,7 @@ private:
         }
 
         float total = 0;
-        pillRects = {}; closeRects = {}; colRects = {};
+        pillRects = {}; closeRects = {}; colRects = {}; muteRects = {}; soloRects = {};
         for (int b = 0; b < nb; ++b)
         {
             const float lo = p.getFitEdge (b), hi = p.getFitEdge (b + 1);
@@ -1613,6 +1823,25 @@ private:
                 g.setColour (col::muted);
                 g.drawLine (x.getX() + 4, x.getY() + 4, x.getRight() - 4, x.getBottom() - 4, 1.4f);
                 g.drawLine (x.getRight() - 4, x.getY() + 4, x.getX() + 4, x.getBottom() - 4, 1.4f);
+            }
+
+            // M / S: listen to the beat band by band (mute it, or hear only the soloed ones)
+            {
+                const bool m = (p.fitMuteMask.load() >> b) & 1, so = (p.fitSoloMask.load() >> b) & 1;
+                const float bw = 18, by = colR.getBottom() - 50;
+                auto mr = Rectangle<float> (colR.getRight() - 2 * bw - 6, by, bw, 15), sr2 = mr.translated (bw + 2, 0);
+                if (colR.getWidth() < 46) { mr = Rectangle<float> (cx - bw / 2, by - 17, bw, 15); sr2 = mr.translated (0, 17); }
+                muteRects[(size_t) b] = mr; soloRects[(size_t) b] = sr2;
+                for (int i = 0; i < 2; ++i)
+                {
+                    const auto r2 = i == 0 ? mr : sr2;
+                    const bool act = i == 0 ? m : so;
+                    const Colour c = i == 0 ? col::amber : col::green;
+                    g.setColour (act ? c : col::bg); g.fillRoundedRectangle (r2, 3);
+                    g.setColour (act ? c : col::border); g.drawRoundedRectangle (r2, 3, 1.0f);
+                    g.setFont (sans (9.5f, true)); g.setColour (act ? col::bg : col::muted);
+                    g.drawText (i == 0 ? "M" : "S", r2, Justification::centred);
+                }
             }
 
             // vocal activity (bottom-up, purple, thin)
@@ -1661,7 +1890,8 @@ private:
         {   // positions for the test harness (drives the graph like a mouse)
             String t;
             for (int b = 0; b < nb; ++b) t << colRects[(size_t) b].getCentreX() << " " << colRects[(size_t) b].getY() << " " << colRects[(size_t) b].getHeight()
-                                           << " " << closeRects[(size_t) b].getCentreX() << " " << closeRects[(size_t) b].getCentreY() << ";";
+                                           << " " << closeRects[(size_t) b].getCentreX() << " " << closeRects[(size_t) b].getCentreY()
+                                           << " " << soloRects[(size_t) b].getCentreX() << " " << soloRects[(size_t) b].getCentreY() << ";";
             getProperties().set ("fitCols", t);
             String xs;
             for (int i = 0; i + 1 < nb; ++i) xs << xoX[(size_t) i] << ";";
@@ -1746,6 +1976,17 @@ private:
     float fitScale = 12.0f;
     int fitDrag = 0, fitDragIndex = -1;   // 1 = crossover, 2 = limit
     TextButton fitAutoBtn, addBandBtn;
+    // parametric EQ band editor
+    const char* eqPre = nullptr;
+    int selBand = 0;
+    bool advRequested = false;
+    ComboBox typeBox;
+    TextButton dynBtn, removeBandBtn;
+    std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> typeAtt;
+    std::unique_ptr<ButtonAtt> dynAtt;
+    std::array<Rectangle<float>, link::maxFit> muteRects {}, soloRects {};
+    int eqCount() const { return eqPre ? jlimit (0, maxEqBands, roundToInt (p.apvts.getRawParameterValue (eqParamId (eqPre, -1, "n"))->load())) : 0; }
+    void rebuildEq() { rebuild (item, advRequested, lang); }
 
     // spectrum analyser
     static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
@@ -2028,7 +2269,8 @@ public:
             { "level", a.valid ? levelText (a.levelDb, a.levelLufs, p.unitsLufs()) : dash },
             { "noise", a.valid ? levelText (a.noiseDb, a.noiseLufs, p.unitsLufs()) : dash },
             { "dynRange", a.valid ? String (a.dynRangeDb, 1) + " dB" : dash },
-            { "mud", a.valid ? String (roundToInt (a.mudFreq)) + " Hz" : dash },
+            { "eqFound", a.valid ? [&a] { int d = 0; for (int k = 0; k < a.eqCount; ++k) d += a.eqBand[k].dyn ? 1 : 0;
+                                          return String (a.eqCount) + (d > 0 ? " (" + String (d) + " dyn.)" : String()); }() : dash },
             { "sibilance", a.valid ? String (a.sibFreq / 1000.0f, 1) + " kHz" : dash },
             { "lowEnd", a.valid ? String (roundToInt (a.lowFreq)) + " Hz" : dash },
         };
@@ -2292,10 +2534,12 @@ public:
 
         drawLogo (g, { 20, 15, 26, 26 });
         g.setFont (sans (17.0f, true)); g.setColour (col::text);
-        g.drawText ("V O C A L I Z E R", 56, 14, 170, 28, Justification::centredLeft);
+        g.drawText ("V O C A L I Z E R", 56, 8, 170, 24, Justification::centredLeft);
+        g.setFont (sans (10.5f)); g.setColour (col::accentLt.withAlpha (0.85f));
+        g.drawText ("by silenTone.", 57, 31, 120, 14, Justification::centredLeft);
        #ifdef VOCALIZER_VERSION
         g.setFont (mono (10.0f)); g.setColour (col::muted);
-        g.drawText (String ("v") + VOCALIZER_VERSION, 186, 22, 60, 14, Justification::centredLeft);
+        g.drawText (String ("v") + VOCALIZER_VERSION, 186, 15, 60, 14, Justification::centredLeft);
        #endif
 
         // segmented backgrounds
@@ -2460,6 +2704,7 @@ private:
         const Lang lang = p.getLang();
         const auto& upd = sessionUpdate();
         auto body = tr ("updateBody", lang).replace ("%NEW%", upd.version).replace ("%OLD%", VOCALIZER_VERSION);
+        if (upd.notes.isNotEmpty()) body << "\n\n" << tr ("whatsNew", lang) << ":\n" << upd.notes;
         auto opts = MessageBoxOptions().withIconType (MessageBoxIconType::InfoIcon)
                         .withTitle (tr ("updateTitle", lang) + " " + upd.version)
                         .withMessage (body)

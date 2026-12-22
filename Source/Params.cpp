@@ -1,4 +1,6 @@
 #include "Params.h"
+#include <deque>
+#include <string>
 
 namespace nv
 {
@@ -12,18 +14,6 @@ const std::vector<ParamDef>& paramDefs()
         { "in_gate",      "Gate",          "Gate",               -90.f, -20.f,  -80.f,  -55.f,   U::dB,      Input,  true,  true  },
         { "in_gate_rel",  "Gate release",  "Gate release",        10.f,  500.f,  80.f,   100.f,  U::ms,      Input,  false, false },
 
-        { "eq_mix",       "Mix",           "Mix",                  0.f,   1.f,   1.f,    0.f,    U::Percent, EQ,     false, true  },
-        { "eq_lowcut",    "Low cut",       "Low cut",             20.f,  300.f,  80.f,   100.f,  U::Hz,      EQ,     true,  false },
-        { "eq_pres",      "Presence",      "Presence",           -36.f,  36.f,   0.f,    0.f,    U::dB,      EQ,     true,  false },
-        { "eq_air",       "Air",           "Air",                -36.f,  36.f,   0.f,    0.f,    U::dB,      EQ,     true,  false },
-        { "eq_mud",       "Mud",           "Mud",                -36.f,  36.f,   0.f,    0.f,    U::dB,      EQ,     false, false },
-        { "eq_mud_freq",  "Mud freq",      "Mud freq",            60.f, 1500.f,  320.f,  350.f,  U::Hz,      EQ,     false, false },
-        { "eq_pres_freq", "Presence freq", "Presence freq",     800.f, 9000.f, 3200.f, 3000.f,  U::Hz,      EQ,     false, false },
-        { "eq_air_freq",  "Air freq",      "Air freq",         3000.f, 18000.f, 10000.f, 9000.f, U::Hz,     EQ,     false, false },
-        { "eq_lowcut_q",  "Low cut Q",     "Low cut Q",           0.4f,   2.5f,  0.7071f, 0.9f,  U::Q,       EQ,     false, false },
-        { "eq_mud_q",     "Mud Q",         "Mud Q",               0.2f,  12.f,   1.0f,   1.5f,   U::Q,       EQ,     false, false },
-        { "eq_pres_q",    "Presence Q",    "Presence Q",          0.2f,  12.f,   0.9f,   1.5f,   U::Q,       EQ,     false, false },
-        { "eq_air_q",     "Air Q",         "Air Q",               0.3f,   2.5f,  0.7071f, 0.9f,  U::Q,       EQ,     false, false },
 
         { "ds_amount",    "Amount",        "Amount",                 0.f,   1.f,   0.4f,   0.f,    U::Percent, DeEss,  true,  true  },
         { "ds_freq",      "Frequency",     "Frequency",         3000.f, 12000.f, 6500.f, 6500.f, U::Hz,      DeEss,  true,  false },
@@ -31,6 +21,8 @@ const std::vector<ParamDef>& paramDefs()
         { "cp_amount",    "Amount",        "Amount",                 0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  true  },
         { "cp_speed",     "Speed",         "Speed",             0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  false },
         { "cp_makeup",    "Makeup",        "Makeup",           -6.f,  12.f,   0.f,    0.f,    U::dB,      Comp,   false, false },
+        { "cp_level",     "Leveler",       "Leveler",              0.f,   1.f,   0.4f,   0.f,    U::Percent, Comp,   true,  false },
+        { "cp_ceiling",   "Ceiling",       "Ceiling",            -18.f,   0.f,  -3.f,    0.f,    U::dB,      Comp,   false, false },
 
         { "st_drive",     "Warmth",        "Warmth",                0.f,   1.f,   0.2f,   0.f,    U::Percent, Sat,    true,  true  },
         { "st_type",      "Type",          "Type",                 0.f,   1.f,   0.f,    0.f,    U::SatType, Sat,    true,  false },
@@ -91,10 +83,61 @@ const std::vector<ParamDef>& paramDefs()
     return defs;
 }
 
+// generated parameters of the two parametric EQs (ids must live as long as the program)
+static const std::vector<ParamDef>& eqDefs()
+{
+    static std::deque<std::string> names;
+    static const std::vector<ParamDef> defs = []
+    {
+        std::vector<ParamDef> d;
+        auto keep = [] (const std::string& t) { names.push_back (t); return names.back().c_str(); };
+        const float defFreq[maxEqBands] = { 80, 250, 500, 1000, 2500, 5000, 8000, 12000 };
+        for (int e = 0; e < 2; ++e)
+        {
+            const char* pre = e == 0 ? "eq" : "te";
+            const int mod = e == 0 ? EQ : Tone;
+            d.push_back ({ keep (std::string (pre) + "_mix"), "Mix", "Mix", 0.f, 1.f, 1.f, 0.f, U::Percent, mod, false, true });
+            d.push_back ({ keep (std::string (pre) + "_n"), "Bands", "Bands", 0.f, (float) maxEqBands, e == 0 ? 1.f : 0.f, 0.f, U::Count, mod, false, false });
+            for (int k = 0; k < maxEqBands; ++k)
+            {
+                const std::string b = std::string (pre) + std::to_string (k);
+                const std::string nEn = "B" + std::to_string (k + 1) + " ";
+                auto lbl = [&] (const char* w) { return keep (nEn + w); };
+                d.push_back ({ keep (b + "_type"),  lbl ("Type"),      lbl ("Type"),      0.f, (float) (NumEqTypes - 1), e == 0 && k == 0 ? (float) EqLowCut : 0.f, 0.f, U::EqType, mod, false, false });
+                d.push_back ({ keep (b + "_freq"),  lbl ("Freq"),      lbl ("Freq"),     20.f, 20000.f, defFreq[k], 1000.f, U::Hz, mod, false, false });
+                d.push_back ({ keep (b + "_gain"),  lbl ("Gain"),      lbl ("Gain"),    -36.f, 36.f, 0.f, 0.f, U::dB, mod, false, false });
+                d.push_back ({ keep (b + "_q"),     lbl ("Q"),         lbl ("Q"),         0.2f, 12.f, e == 0 && k == 0 ? 0.7071f : 1.0f, 1.5f, U::Q, mod, false, false });
+                d.push_back ({ keep (b + "_dyn"),   lbl ("Dynamic"),   lbl ("Dynamic"),   0.f, 1.f, 0.f, 0.f, U::OnOff, mod, false, false });
+                d.push_back ({ keep (b + "_range"), lbl ("Range"),     lbl ("Range"),   -24.f, 24.f, -6.f, 0.f, U::dB, mod, false, false });
+                d.push_back ({ keep (b + "_thr"),   lbl ("Threshold"), lbl ("Threshold"), -80.f, 0.f, -30.f, 0.f, U::dB, mod, false, false });
+            }
+        }
+        return d;
+    }();
+    return defs;
+}
+
+juce::String eqParamId (const char* prefix, int band, const char* field)
+{
+    if (band < 0) return juce::String (prefix) + "_" + field;
+    return juce::String (prefix) + juce::String (band) + "_" + field;
+}
+
+const std::vector<ParamDef>& allParamDefs()
+{
+    static const std::vector<ParamDef> all = []
+    {
+        std::vector<ParamDef> v = paramDefs();
+        for (auto& d : eqDefs()) v.push_back (d);
+        return v;
+    }();
+    return all;
+}
+
 std::vector<const ParamDef*> paramsOf (int module)
 {
     std::vector<const ParamDef*> out;
-    for (auto& d : paramDefs())
+    for (auto& d : allParamDefs())
         if (d.module == module)
             out.push_back (&d);
     return out;
@@ -102,7 +145,7 @@ std::vector<const ParamDef*> paramsOf (int module)
 
 const ParamDef* findDef (const juce::String& pid)
 {
-    for (auto& d : paramDefs())
+    for (auto& d : allParamDefs())
         if (pid == d.id)
             return &d;
     return nullptr;
@@ -110,7 +153,7 @@ const ParamDef* findDef (const juce::String& pid)
 
 juce::String onParamId (int module)
 {
-    static const char* ids[] = { "in_on", "eq_on", "ds_on", "cp_on", "st_on", "dl_on", "rv_on", "sw_on", "mf_on" };
+    static const char* ids[] = { "in_on", "eq_on", "ds_on", "cp_on", "st_on", "dl_on", "rv_on", "sw_on", "mf_on", "te_on" };
     return ids[module];
 }
 
@@ -139,6 +182,11 @@ juce::String formatValue (const ParamDef& d, float v)
         case U::ms:      return v < 9.95f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms";
         case U::OnOff:   return v > 0.5f ? "On" : "Off";
         case U::Count:   return juce::String (juce::roundToInt (v));
+        case U::EqType:
+        {
+            static const char* t[] = { "Bell", "Low shelf", "High shelf", "Low cut", "High cut" };
+            return t[juce::jlimit (0, NumEqTypes - 1, juce::roundToInt (v))];
+        }
         case U::Q:       return "Q " + juce::String (v, v < 9.95f ? 2 : 1);
         case U::Percent: return juce::String (juce::roundToInt (v * 100.f)) + " %";
         case U::Ratio:   return juce::String (v, 1) + ":1";
@@ -151,7 +199,7 @@ juce::String formatValue (const ParamDef& d, float v)
 juce::NormalisableRange<float> rangeOf (const ParamDef& d)
 {
     juce::NormalisableRange<float> range (d.min, d.max);
-    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode || d.unit == Unit::OnOff || d.unit == Unit::Count)
+    if (d.unit == Unit::Note || d.unit == Unit::SatType || d.unit == Unit::FitMode || d.unit == Unit::OnOff || d.unit == Unit::Count || d.unit == Unit::EqType)
         range.interval = 1.0f;
     if (d.centre > d.min && d.centre < d.max && d.unit != Unit::dB)
         range.setSkewForCentre (d.centre);
@@ -291,7 +339,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout (std::array<std
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { onParamId (m), 1 },
                                                          String (moduleText (m, Lang::EN).name) + " On", true));
 
-    for (auto& d : paramDefs())
+    for (auto& d : allParamDefs())
     {
         const ParamDef* dp = &d;
         layout.add (std::make_unique<AudioParameterFloat> (
@@ -345,15 +393,15 @@ const ModuleText& moduleText (int module, Lang lang)
         { "Input", "Right level in, noise out.",
           "Two jobs before anything else. Gain staging brings the vocal to a healthy level, so every effect after it behaves the same on quiet and loud recordings. The gate silences hiss, hum and room noise in the pauses between phrases.",
           "Gain is set by the analysis, so leave it unless the vocal feels too hot or too weak. Hear noise between phrases? Raise Gate. Words getting cut off? Lower it." },
-        { "EQ", "Shapes the tone of the voice.",
-          "Removes rumble and muddiness and adds clarity and air, matched to your voice. The graph shows the sound before and after the EQ: orange = reduced, blue = boosted.",
-          "Drag the points in the graph: sideways = frequency, up/down = level. Hold Alt (Option on Mac) while dragging, or use the mouse wheel over a point, to change its width (Q). Mix on the tile sets how strongly the whole EQ applies. Boomy? Raise Low cut. Dull? More Air." },
+        { "EQ", "Straightens the spectrum.",
+          "The corrective EQ. The analysis finds what is wrong in the frequency spectrum of your voice (boom, mud, nasal or harsh spots, resonances) and straightens it with up to 8 bands, so the vocal is as even (flat) as possible. A band that is only a problem sometimes becomes dynamic: it only cuts when that frequency jumps out. Orange = reduced, blue = boosted.",
+          "Drag a point: sideways = frequency, up/down = gain; Alt (Option) + drag or the mouse wheel = Q. Click a point to edit it below: type, Dynamic on/off, Range (how far it may go up/down) and Threshold. Double-click an empty spot to add a band, right-click a point to remove it." },
         { "De-esser", "Softens harsh S sounds.",
           "Turns down only the sharp S, T and SH sounds and leaves the rest of the voice untouched.",
           "Raise it if S sounds hurt your ears. Too much and the singer starts to lisp." },
         { "Compressor", "Keeps loud and quiet even.",
           "Evens out loud and quiet parts so every word is heard and the vocal stays upfront.",
-          "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter." },
+          "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter. Leveler rides the volume slowly so no line jumps out, Ceiling is the vocal's maximum: peaks never go above it." },
         { "Saturation", "Adds warmth and grit.",
           "Adds harmonics like analog gear. Tube is warm and smooth, Overdrive is gritty and aggressive.",
           "A little goes a long way. Tube for warmth and density, Overdrive for rap, rock and edgy vocals." },
@@ -368,21 +416,24 @@ const ModuleText& moduleText (int module, Lang lang)
           "Lead vocals sound best centered with a little width. Backing vocals can go wide." },
         { "Mix fit", "Makes room in the beat.",
           "Turns the beat down only where and when it clashes with your voice, so the vocal sits in the mix without being louder. Put VOCALIZER on the beat track and switch it to Link, then pick it under Source.",
-          "Works like a multiband compressor on the beat, driven by your voice. Threshold + Ratio = how much for how loud the singing, Attack/Release = how fast. In the graph: drag the lines between bands to move them, drag inside a band to set its Limit (the most it may duck), click ON/OFF to switch it, x removes it, + Band adds one (1 band = the whole beat, max. 8). Auto-tune listens to vocal + beat and sets it all for you." },
+          "Works like a multiband compressor on the beat, driven by your voice. Threshold + Ratio = how much for how loud the singing, Attack/Release = how fast. In the graph: drag the lines between bands to move them, drag inside a band to set its Limit (the most it may duck), click ON/OFF to switch it, x removes it, + Band adds one (1 band = the whole beat, max. 8). Auto-tune listens to vocal + beat and sets it all for you. M / S mute or solo a band of the beat, so you hear what the ducking does there." },
+        { "Tone EQ", "The sound your preset aims for.",
+          "The second EQ, right before Delay. The corrective EQ makes the vocal flat; the Tone EQ then gives it the character of the chosen Preset: Warm lifts the body and around 1 kHz, Airy opens the top, Radio narrows the band, and so on. Without a preset it follows the Style.",
+          "Change the Preset to change this curve. Drag points, Alt (Option) + drag = Q, double-click to add a band, right-click to remove. Mix sets how much of the character you want." },
     };
     static const ModuleText cz[] = {
         { "Input", "Správná úroveň, žádný šum.",
           "Dvě věci hned na začátku. Gain staging nastaví vokál na zdravou úroveň, takže se všechny další efekty chovají stejně u tiché i hlasité nahrávky. Gate ztiší šum, hučení a zvuk místnosti v pauzách mezi frázemi.",
           "Gain nastaví analýza, takže ho měňte jen když je vokál moc hlasitý nebo slabý. Slyšíte šum mezi frázemi? Zvyšte Gate. Usekává konce slov? Snižte ho." },
-        { "EQ", "Tvaruje barvu hlasu.",
-          "Odstraní dunění a zahuhlání a přidá srozumitelnost a vzduch, nastavené přesně na váš hlas. Graf ukazuje zvuk před a po EQ: oranžová = ubráno, modrá = přidáno.",
-          "Body v grafu tahejte myší: do stran frekvence, nahoru a dolů úroveň. S podrženým Alt (na Macu Option) při tahání, nebo kolečkem myši nad bodem, měníte šířku (Q). Mix na dlaždici určuje, jak silně se celý EQ uplatní. Duní to? Zvyšte Low cut. Zní to tupě? Víc Air." },
+        { "EQ", "Narovná frekvenční spektrum.",
+          "Korekční EQ. Analýza najde, co je ve frekvenčním spektru vašeho hlasu špatně (dunění, zahuhlání, nosové nebo ostré místo, rezonance), a narovná to až 8 pásmy, aby byl vokál co nejvyrovnanější (flat). Pásmo, které vadí jen někdy, je dynamické: ubírá jen ve chvíli, kdy ta frekvence vyskočí. Oranžová = ubráno, modrá = přidáno.",
+          "Bod tahejte: do stran frekvence, nahoru/dolů gain; Alt (Option) + tažení nebo kolečko myši = Q. Kliknutím bod vyberete a dole upravíte: typ, Dynamic zap/vyp, Range (o kolik smí jít nahoru/dolů) a Threshold. Dvojklik do prázdna přidá pásmo, pravé tlačítko na bodu ho smaže." },
         { "De-esser", "Zjemní ostré sykavky.",
           "Ztlumí jen ostré S, C, Š a T a zbytek hlasu nechá být.",
           "Řežou vás sykavky do uší? Přidejte Amount. Když je toho moc, zpěvák začne šišlat." },
         { "Compressor", "Vyrovná tiché a hlasité.",
           "Srovná hlasité a tiché pasáže, aby bylo slyšet každé slovo a vokál zůstal vepředu.",
-          "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží." },
+          "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží. Leveler pomalu vyrovnává hlasitost, aby žádný verš nevyskakoval, Ceiling je maximum vokálu: špičky nikdy nepřeskočí." },
         { "Saturation", "Přidá teplo a šťávu.",
           "Přidá harmonické jako analogová technika. Tube je teplý a hladký, Overdrive špinavý a agresivní.",
           "Stačí málo. Tube pro teplo a hutnost, Overdrive pro rap, rock a ostřejší vokály." },
@@ -397,7 +448,10 @@ const ModuleText& moduleText (int module, Lang lang)
           "Hlavní vokál zní nejlépe uprostřed s trochou šířky. Doprovodné vokály můžou jít do široka." },
         { "Mix fit", "Udělá místo v beatu.",
           "Ztlumí beat jen tam a jen tehdy, kdy se tluče s hlasem, takže vokál sedne do mixu, aniž by musel být hlasitější. Dejte VOCALIZER na stopu s beatem, přepněte ho na Link a pak ho tady vyberte v Source.",
-          "Funguje jako multibandový kompresor na beatu, který řídí váš hlas. Threshold + Ratio = o kolik při jak hlasitém zpěvu, Attack/Release = jak rychle. V grafu: čáry mezi pásmy posunete tažením, tažením uvnitř pásma nastavíte jeho Limit (nejvíc, o kolik smí uhnout), ON/VYP ho zapne/vypne, x ho smaže, + Pásmo přidá další (1 pásmo = celý beat, max. 8). Auto-ladění poslechne vokál i beat a nastaví všechno samo." },
+          "Funguje jako multibandový kompresor na beatu, který řídí váš hlas. Threshold + Ratio = o kolik při jak hlasitém zpěvu, Attack/Release = jak rychle. V grafu: čáry mezi pásmy posunete tažením, tažením uvnitř pásma nastavíte jeho Limit (nejvíc, o kolik smí uhnout), ON/VYP ho zapne/vypne, x ho smaže, + Pásmo přidá další (1 pásmo = celý beat, max. 8). Auto-ladění poslechne vokál i beat a nastaví všechno samo. M / S pásmo beatu ztlumí nebo sólují, abyste slyšeli, co tam ducking dělá." },
+        { "Tone EQ", "Zvuk, na který míří preset.",
+          "Druhý EQ, těsně před Delayem. Korekční EQ udělá vokál flat, Tone EQ mu pak dá charakter zvoleného Presetu: Warm zvedne tělo a okolí 1 kHz, Airy otevře výšky, Radio zúží pásmo atd. Bez presetu se řídí Stylem.",
+          "Křivku změníte výběrem Presetu. Body jdou tahat, Alt (Option) + tažení = Q, dvojklik přidá pásmo, pravé tlačítko ho smaže. Mix určuje, kolik charakteru chcete." },
     };
     return lang == Lang::CZ ? cz[module] : en[module];
 }
@@ -526,6 +580,19 @@ juce::String tr (const char* key, Lang lang)
         { "wholeBeat", "1 band = the whole beat ducks", "1 p\xc3\xa1smo = uh\xc3\xbd" "b\xc3\xa1 cel\xc3\xbd beat" },
         { "limit", "Limit", "Limit" },
         { "fitDragHint", "Drag lines = band edges \xc2\xb7 drag in a band = Limit", "T\xc3\xa1hn\xc4\x9bte \xc4\x8d\xc3\xa1ry = hranice \xc2\xb7 t\xc3\xa1hn\xc4\x9bte v p\xc3\xa1smu = Limit" },
+        { "dynamic", "Dynamic", "Dynamic" },
+        { "dynTip", "Dynamic band: it only moves (by Range) when this frequency goes above Threshold",
+                    "Dynamick\xc3\xa9 p\xc3\xa1smo: pohne se (o Range) jen kdy\xc5\xbe tato frekvence p\xc5\x99" "ekro\xc4\x8d\xc3\xad Threshold" },
+        { "bandN", "Band", "P\xc3\xa1smo" },
+        { "eqNoBand", "Click a point to edit it \xc2\xb7 double-click to add a band (max. 8)", "Klikn\xc4\x9bte na bod pro \xc3\xbapravy \xc2\xb7 dvojklik p\xc5\x99id\xc3\xa1 p\xc3\xa1smo (max. 8)" },
+        { "removeBand", "Remove band", "Smazat p\xc3\xa1smo" },
+        { "eqFull", "All 8 bands are in use", "V\xc5\xa1" "ech 8 p\xc3\xa1sem je obsazen\xc3\xbd" "ch" },
+        { "mute", "Mute", "Mute" }, { "solo", "Solo", "Solo" },
+        { "msTip", "M = mute this band of the beat, S = hear only this band (to check the ducking). Not saved with the project.",
+                   "M = ztlumit toto p\xc3\xa1smo beatu, S = poslouchat jen toto p\xc3\xa1smo (kontrola duckingu). Neukl\xc3\xa1" "d\xc3\xa1 se do projektu." },
+        { "bySilentone", "by silenTone.", "by silenTone." },
+        { "whatsNew", "What's new", "Co je nov\xc3\xa9ho" },
+        { "eqFound", "EQ bands to straighten", "EQ p\xc3\xa1sma k narovn\xc3\xa1n\xc3\xad" },
         { "qHint", "Alt/Option + drag = Q", "Alt/Option + tažení = Q" },
         { "unitsTip", "Level units: dBFS (peak) or LUFS (perceived loudness, EBU R128)", "Jednotky úrovně: dBFS (špička) nebo LUFS (vnímaná hlasitost, EBU R128)" },
     };
