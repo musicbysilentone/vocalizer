@@ -14,6 +14,10 @@ on:
         description: 'Build only macOS and add its assets to the release'
         type: boolean
         default: false
+      mac_label:
+        description: 'Hosted macOS runner label (macos-latest, macos-15, macos-26, ...)'
+        type: string
+        default: macos-latest
 
 permissions:
   contents: write
@@ -23,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || inputs.mac_only && '[{"os":"macos-latest","name":"macOS"}]' || '[{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
+        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || inputs.mac_only && format('[{{"os":"{0}","name":"macOS"}}]', inputs.mac_label || 'macos-latest') || '[{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
 
