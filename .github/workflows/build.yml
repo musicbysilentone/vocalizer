@@ -10,6 +10,10 @@ on:
         description: 'Build and release only Windows (macOS assets are added by a later run)'
         type: boolean
         default: false
+      mac_only:
+        description: 'Build only macOS and add its assets to the release'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || '[{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
+        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || inputs.mac_only && '[{"os":"macos-latest","name":"macOS"}]' || '[{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
 
