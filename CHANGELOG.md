@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.2 – 2026-12-23
+
+- **Styly podle researche žánrů / Styles from genre research:** každý styl má vlastní strop komprese (GR),
+  pre-delay a EQ reverbu, low cut a křivku Tone EQ. **Pop:** ~4 : 1, náběh ~10 ms, GR do ~6 dB, high-pass
+  ~100 Hz, jas (1 kHz, 4,5 kHz, shelf 9 kHz) a **dynamická** pásma, která stáhnou boom pod 250 Hz a ostrost
+  kolem 7 kHz jen když vyskočí; plate s pre-delay 25 ms a low cutem 400 Hz. Hip-hop suchý a dopředu,
+  R&B jemný a teplý, Rock se středy dopředu. Preset Big pop má stejné dynamické hlídání výšek.
+  Every style has its own GR limit, pre-delay, reverb EQ, low cut and Tone EQ; Pop gets dynamic control
+  of boom and harshness so its bright boosts stay clean.
+
 ## 1.7.1 – 2026-12-23
 
 - **Výraznější EQ / Bolder EQ:** korekční EQ míří víc k profesionální vokální křivce (70 % místo 50 %),

@@ -259,6 +259,20 @@ int main (int argc, char** argv)
         MessageManager::getInstance()->runDispatchLoopUntil (100);
         CHECK (hipType > 0.5f && p.apvts.getRawParameterValue ("st_type")->load() < 0.5f, "style picks the saturation type (Hip-hop: Overdrive, Acoustic: Tube)");
         CHECK (p.apvts.getRawParameterValue ("rv_mix")->load() > hipRv, "Acoustic gets more reverb than Hip-hop");
+        {
+            auto g = [&] (const String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+            const float acGr = g ("cp_maxgr");
+            styleParam->setValueNotifyingHost (styleParam->convertTo0to1 (0.0f));   // Pop
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
+            int dyn = 0;
+            for (int k = 0; k < (int) g ("te_n"); ++k) dyn += g (nv::eqParamId ("te", k, "dyn")) > 0.5f ? 1 : 0;
+            std::cout << "      pop: GR " << g ("cp_maxgr") << " dB (acoustic " << acGr << "), pre-delay " << g ("rv_predelay")
+                      << " ms, low cut " << g ("eq0_freq") << " Hz, Tone EQ " << (int) g ("te_n") << " bands (" << dyn << " dynamic), speed " << g ("cp_speed") << "\n";
+            CHECK (g ("cp_maxgr") > acGr && g ("cp_maxgr") < 9.0f, "Pop: more compression than Acoustic, but at most ~6 dB GR");
+            CHECK (std::abs (g ("rv_predelay") - 25.0f) < 1.0f && g ("rv_lowcut") >= 350.0f, "Pop: 25 ms pre-delay, reverb low cut keeps the low mids clean");
+            CHECK (dyn == 2 && (int) g ("te_n") >= 5, "Pop: Tone EQ tames boom and air dynamically, the bright boosts stay static");
+            CHECK (g ("eq0_freq") >= 85.0f, "Pop: high-pass around 100 Hz against plosives");
+        }
         styleParam->setValueNotifyingHost (styleParam->convertTo0to1 (0.0f));
         MessageManager::getInstance()->runDispatchLoopUntil (100);
     }

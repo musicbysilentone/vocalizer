@@ -516,15 +516,20 @@ pulls the highs down and Radio keeps only the telephone band 400 Hz – 3.5 kHz 
 
 The style sets the target sound – how a vocal is professionally mixed in that genre.
 
-| Style | Tonal balance | Dynamics | Saturation | Effects | Stereo |
+| Style | Tone EQ | Compressor | Low cut | Reverb | Saturation, delay, stereo |
 |---|---|---|---|---|---|
-| **Pop** | bright, lots of air | firm compression | Tube | 1/8 D delay, medium reverb | wider, doubled |
-| **R&B** | smooth, warm, airy | medium-speed compression | Tube | 1/4 delay, longer reverb | widest |
-| **Hip-hop** | forward, clear | strong, fast compression | Overdrive | short 1/8 delay, little reverb | narrow, dry |
-| **Rock** | mid-forward | strong compression | Overdrive (more) | 1/8 D delay | medium |
-| **Acoustic** | natural, open | gentle, slow compression | Tube (light) | 1/4 delay, natural space | natural |
+| **Pop** | 1 kHz +0.8, 4.5 kHz +1.5, 9 kHz shelf +2.5; **dynamically** pulls down boom below 250 Hz (up to −4 dB) and harshness around 7 kHz (up to −3 dB) | ~4 : 1, ~10 ms attack, ~125 ms release, up to ~6 dB GR | ~100 Hz (against plosives) | 25 ms pre-delay, 400 Hz low cut, 9 kHz high cut | Tube, 1/8 D delay, wider, doubled |
+| **R&B** | warmth 200 Hz +1, 3 kHz −0.8, air 11 kHz +2 | gentle, up to ~5 dB GR | 70 Hz (body kept) | 30 ms pre-delay, 8.5 kHz high cut (darker tail) | Tube, 1/4 delay, widest |
+| **Hip-hop** | weight 150 Hz +1, 350 Hz −1, bite 3.5 kHz +2, air | strong and fast, up to ~8 dB GR | 70 Hz (low-end power) | 15 ms pre-delay, little reverb | Overdrive, short 1/8 delay, narrow, dry |
+| **Rock** | mids 1 kHz +1.5 and 2.5 kHz +2, highs 8 kHz +1.5 | strongest, up to ~9 dB GR | 110 Hz | 20 ms pre-delay | Overdrive (more), 1/8 D delay |
+| **Acoustic** | body 200 Hz +1, air 10 kHz +1.5 | gentlest, up to ~4 dB GR | 60 Hz | 20 ms pre-delay, natural space | Tube (light), 1/4 delay |
 
-The corrective EQ is the same for every style (straightening the voice); the style sets the colour in Tone EQ when no preset is selected.
+GR is also adjusted to the dynamics of your singing (more dynamics = a little more). The low cut never
+reaches the lowest notes of your voice. The corrective EQ is the same for every style (straightening the
+voice); the style sets the colour in Tone EQ when no preset is selected. The values follow the methods of
+professional mix engineers (Sound On Sound, iZotope, Universal Audio and others): pop vocal ~4 : 1 with 3–6 dB GR,
+high-pass around 100 Hz, "boost the top and keep it in check" (dynamically), a plate with 20–30 ms pre-delay;
+rap dry and upfront; R&B gentle and warm.
 
 ### Auto amount
 

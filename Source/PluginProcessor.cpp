@@ -408,8 +408,8 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         float width, dbl, fitDepth;             // stereo, Mix fit
     };
     static const Style styles[numStyles] = {
-        // Pop: bright, dense, upfront, polished space
-        { 2.0f, -3.0f, -14.0f, 3500, 0.65f, 0.60f,  0.10f, 0, 0.22f, 0.50f, 1, 0.10f, 0.25f, 0.12f, 0.45f, 300, 9000, 1.15f, 0.15f, 3.0f },
+        // Pop: bright, dense, upfront, polished space (comp ~4:1, ~10 ms attack, ~100 ms release, <= 6 dB GR)
+        { 2.0f, -3.0f, -14.0f, 3500, 0.65f, 0.70f,  0.10f, 0, 0.22f, 0.50f, 1, 0.10f, 0.25f, 0.12f, 0.45f, 300, 9000, 1.15f, 0.15f, 3.0f },
         // R&B: smooth, warm, wide, longer space
         { 2.5f, -3.5f, -14.5f, 3000, 0.60f, 0.45f,  0.05f, 0, 0.20f, 0.50f, 0, 0.12f, 0.30f, 0.16f, 0.60f, 250, 8000, 1.20f, 0.20f, 3.0f },
         // Hip-hop: dry, punchy, forward, gritty
@@ -419,7 +419,24 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         // Acoustic: natural, open, gentle
         { 3.5f, -4.5f, -16.0f, 3200, 0.40f, 0.35f, -0.05f, 0, 0.10f, 0.40f, 0, 0.07f, 0.20f, 0.14f, 0.55f, 200, 9000, 1.05f, 0.05f, 2.5f },
     };
-    const auto& st = styles[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
+    const int styleIx = juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)));
+    const auto& st = styles[styleIx];
+    // Genre details from research (Sound On Sound, iZotope, UA, Produce Like A Pro and others):
+    //  Pop      - firm but polished: <= 6 dB GR, 25 ms pre-delay plate, high-pass ~100 Hz against plosives,
+    //             reverb low cut higher so it never muddies the low mids
+    //  Hip-hop  - forward and dry: more compression allowed, short pre-delay, low end kept for power
+    //  R&B      - gentle compression, warmth kept (low cut low), 30 ms pre-delay, darker reverb tail
+    //  Rock     - most compression, mids forward, lows cut harder
+    //  Acoustic - natural: least compression, lowest low cut
+    struct Genre { float maxGr, preDelay, minLowCut, rvLow, rvHigh; };
+    static const Genre genres[numStyles] = {
+        {  6.0f, 25.0f, 100.0f, 400.0f, 9000.0f },   // Pop
+        {  5.0f, 30.0f,  70.0f, 300.0f, 8500.0f },   // R&B
+        {  8.0f, 15.0f,  70.0f, 450.0f, 7000.0f },   // Hip-hop
+        {  9.0f, 20.0f, 110.0f, 350.0f, 7500.0f },   // Rock
+        {  4.0f, 20.0f,  60.0f, 200.0f, 9500.0f },   // Acoustic
+    };
+    const auto& gn = genres[styleIx];
 
     // Presets: a goal for the sound. EQ moves are added to the analysis' corrections (so they suit
     // the voice); everything else is set to the preset's value. K = keep what the style says.
@@ -464,12 +481,12 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         { "ds_amount", lerp (0.3f, r.dsAmount + st.deess) }, { "ds_freq", r.dsFreq },
         { "cp_amount", lerp (0.3f, compAmt) }, { "cp_speed", st.speed }, { "cp_makeup", 0.0f },
         { "cp_level", lerp (0.3f, r.valid ? r.cpLevel : 0.4f) }, { "cp_ceiling", -3.0f },
-        { "cp_maxgr", juce::jlimit (4.0f, 15.0f, 4.0f + compAmt * 12.0f) },
+        { "cp_maxgr", juce::jlimit (3.0f, 12.0f, gn.maxGr + (r.valid ? (r.dynRangeDb - 14.0f) * 0.15f : 0.0f)) },
         { "st_type", st.satType }, { "st_drive", juce::jlimit (0.0f, 0.85f, 1.5f * st.drive * fx + c.drive) },
         { "st_mix", juce::jmin (1.0f, st.satMix * 1.25f) }, { "st_tone", c.tone },
         { "dl_mix", st.dlMix * fx + c.dl }, { "dl_time", st.dlTime }, { "dl_fb", st.dlFb }, { "dl_duck", 6.0f }, { "dl_tone", 4000.0f },
-        { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
-        { "rv_lowcut", st.rvLow }, { "rv_highcut", st.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
+        { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", gn.preDelay }, { "rv_damp", 0.5f },
+        { "rv_lowcut", gn.rvLow }, { "rv_highcut", gn.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
         { "sw_width", 1.0f + (st.width - 1.0f) * a + c.width }, { "sw_double", st.dbl * a }, { "sw_mono", 120.0f },
         { "mf_thr", -4.0f }, { "mf_ratio", 2.0f }, { "mf_atk", 80.0f }, { "mf_rel", 400.0f }, { "mf_n", 4.0f },
     };
@@ -512,9 +529,11 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
             for (int k = 0; k < r.eqCount; ++k)
             {
                 const auto& e = r.eqBand[k];
-                bands.push_back ({ e.type, e.type == EqLowCut ? lerp (80.0f, e.freq) : e.freq, a * e.gain, e.q, e.dyn, a * e.range, e.thr + r.inGain });
+                // the genre's low cut (pop ~100 Hz against plosives), but never into the voice's own lowest notes
+                const float lc = std::max (e.freq, std::min (gn.minLowCut, e.freq / 0.75f * 0.95f));
+                bands.push_back ({ e.type, e.type == EqLowCut ? lerp (80.0f, lc) : e.freq, a * e.gain, e.q, e.dyn, a * e.range, e.thr + r.inGain });
             }
-        else bands.push_back ({ EqLowCut, 80.0f, 0.0f, 0.7071f, false, -6.0f, -30.0f });
+        else bands.push_back ({ EqLowCut, gn.minLowCut, 0.0f, 0.7071f, false, -6.0f, -30.0f });
         v["eq_n"] = (float) bands.size();
         for (int k = 0; k < maxEqBands; ++k)
         {
@@ -528,7 +547,7 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
 
     // ---- Tone EQ (2nd EQ, right before Delay): the character of the preset (or the style) ----
     {
-        struct T { int type; float freq, gain, q; };
+        struct T { int type; float freq, gain, q; bool dyn = false; float range = -6.0f, thr = -30.0f; };
         static const std::vector<T> presetTone[numPresets] = {
             {},
             // Warm: body (200-250 Hz), a little 1 kHz, rounded harshness and highs
@@ -542,18 +561,27 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
             // Intimate: proximity warmth, breath detail, smooth upper mids
             { { EqLowShelf, 180, 1.5f, 0.7f }, { EqBell, 2500, -1.0f, 1.0f }, { EqBell, 5000, 1.5f, 0.7f }, { EqHighShelf, 12000, 1.0f, 0.7f } },
             // Big pop: tight lows, clarity at 4 kHz, polished air
-            { { EqLowCut, 100, 0, 0.7071f }, { EqBell, 300, -1.5f, 1.0f }, { EqBell, 1500, 0.8f, 0.6f }, { EqBell, 4000, 2.0f, 0.8f }, { EqHighShelf, 10000, 3.5f, 0.7f } },
+            { { EqLowCut, 100, 0, 0.7071f }, { EqBell, 300, -1.5f, 1.0f }, { EqBell, 1500, 0.8f, 0.6f }, { EqBell, 4000, 2.0f, 0.8f }, { EqHighShelf, 10000, 3.5f, 0.7f },
+              { EqBell, 7000, 0.0f, 1.2f, true, -3.0f, -42.0f } },
             // Dark & moody: warm lows and low mids, softened presence, rolled-off top
             { { EqLowShelf, 200, 2.0f, 0.7f }, { EqBell, 800, 1.0f, 0.8f }, { EqBell, 3000, -2.0f, 0.9f }, { EqHighShelf, 6000, -3.0f, 0.7f }, { EqHighCut, 12000, 0, 0.7071f } },
             // Radio / Lo-fi: telephone band 400 Hz - 3.5 kHz with a push at 1.5 kHz
             { { EqLowCut, 400, 0, 0.9f }, { EqBell, 800, -2.0f, 1.0f }, { EqBell, 1500, 5.0f, 1.2f }, { EqHighCut, 3500, 0, 0.9f } },
         };
         static const std::vector<T> styleTone[numStyles] = {
-            { { EqBell, 4000, 1.5f, 0.8f }, { EqHighShelf, 10000, 2.5f, 0.7f } },                                     // Pop
-            { { EqLowShelf, 200, 1.0f, 0.7f }, { EqHighShelf, 10000, 2.0f, 0.7f } },                                  // R&B
-            { { EqBell, 350, -1.0f, 1.0f }, { EqBell, 3500, 2.0f, 0.9f }, { EqHighShelf, 9000, 1.5f, 0.7f } },        // Hip-hop
-            { { EqBell, 1000, 1.0f, 0.8f }, { EqBell, 2500, 2.0f, 0.9f } },                                           // Rock
-            { { EqBell, 200, 1.0f, 0.6f }, { EqHighShelf, 10000, 1.5f, 0.7f } },                                      // Acoustic
+            // Pop: the "control the extremes" trick - proximity boom (<300 Hz) and the air/sibilance
+            // area only come down when they jump out (dynamic), so the static boosts can stay bright:
+            // a touch of 1 kHz, presence at 4.5 kHz and an air shelf, as in pop/radio vocal chains
+            { { EqLowShelf, 250, 0.0f, 0.7f, true, -4.0f, -30.0f }, { EqBell, 1000, 0.8f, 0.8f }, { EqBell, 4500, 1.5f, 0.9f },
+              { EqHighShelf, 9000, 2.5f, 0.7f }, { EqBell, 7000, 0.0f, 1.2f, true, -3.0f, -42.0f } },
+            // R&B: warmth 150-300 Hz kept, harshness softened, silky air
+            { { EqLowShelf, 200, 1.0f, 0.7f }, { EqBell, 3000, -0.8f, 1.0f }, { EqHighShelf, 11000, 2.0f, 0.7f } },
+            // Hip-hop: low-end weight, less boxiness, bite, a bit of air
+            { { EqLowShelf, 150, 1.0f, 0.7f }, { EqBell, 350, -1.0f, 1.0f }, { EqBell, 3500, 2.0f, 0.9f }, { EqHighShelf, 9000, 1.5f, 0.7f } },
+            // Rock: mids forward (1-3 kHz) to cut through guitars, highs lifted
+            { { EqBell, 1000, 1.5f, 0.8f }, { EqBell, 2500, 2.0f, 0.9f }, { EqHighShelf, 8000, 1.5f, 0.7f } },
+            // Acoustic: natural body and a little openness
+            { { EqBell, 200, 1.0f, 0.6f }, { EqHighShelf, 10000, 1.5f, 0.7f } },
         };
         const int pi = juce::jlimit (0, numPresets - 1, juce::roundToInt (getParam (id::preset)));
         std::vector<T> t = pi > 0 ? presetTone[pi] : styleTone[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
@@ -572,8 +600,8 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
             const T b = k < (int) t.size() ? t[(size_t) k] : T { EqBell, 1000.0f, 0.0f, 1.0f };
             v[eqParamId ("te", k, "type")] = (float) b.type;  v[eqParamId ("te", k, "freq")] = b.freq;
             v[eqParamId ("te", k, "gain")] = b.gain;          v[eqParamId ("te", k, "q")] = b.q;
-            v[eqParamId ("te", k, "dyn")] = 0.0f;             v[eqParamId ("te", k, "range")] = -6.0f;
-            v[eqParamId ("te", k, "thr")] = -30.0f;
+            v[eqParamId ("te", k, "dyn")] = b.dyn ? 1.0f : 0.0f; v[eqParamId ("te", k, "range")] = b.range;
+            v[eqParamId ("te", k, "thr")] = b.thr;
         }
     }
 

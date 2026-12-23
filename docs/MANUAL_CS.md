@@ -496,15 +496,19 @@ naopak výšky stahuje a Radio nechá jen telefonní pásmo 400 Hz – 3,5 kHz s
 
 Styl určuje, k jakému zvuku automatika míří – jak se vokál v daném žánru profesionálně míchá.
 
-| Styl | Tónové vyvážení | Dynamika | Saturace | Efekty | Stereo |
+| Styl | Tone EQ | Compressor | Low cut | Reverb | Saturace, delay, stereo |
 |---|---|---|---|---|---|
-| **Pop** | jasný, hodně vzduchu | výraznější komprese | Tube | delay 1/8 D, střední reverb | širší, zdvojení |
-| **R&B** | hladký, teplý, vzduch | středně rychlá komprese | Tube | delay 1/4, delší reverb | nejširší |
-| **Hip-hop** | dopředu, srozumitelný | silná a rychlá komprese | Overdrive | krátký delay 1/8, málo reverbu | úzký, suchý |
-| **Rock** | středy dopředu | silná komprese | Overdrive (víc) | delay 1/8 D | střední |
-| **Acoustic** | přirozený, otevřený | jemná, pomalá komprese | Tube (málo) | delay 1/4, přirozený prostor | přirozené |
+| **Pop** | 1 kHz +0,8, 4,5 kHz +1,5, shelf 9 kHz +2,5; **dynamicky** stáhne boom pod 250 Hz (až −4 dB) a ostrost kolem 7 kHz (až −3 dB) | ~4 : 1, náběh ~10 ms, návrat ~125 ms, GR do ~6 dB | ~100 Hz (proti ploskáním) | pre-delay 25 ms, low cut 400 Hz, high cut 9 kHz | Tube, delay 1/8 D, širší, zdvojení |
+| **R&B** | teplo 200 Hz +1, 3 kHz −0,8, vzduch 11 kHz +2 | jemná, GR do ~5 dB | 70 Hz (tělo zůstane) | pre-delay 30 ms, high cut 8,5 kHz (tmavší ocas) | Tube, delay 1/4, nejširší |
+| **Hip-hop** | váha 150 Hz +1, 350 Hz −1, kousnutí 3,5 kHz +2, vzduch | silná a rychlá, GR do ~8 dB | 70 Hz (síla basu) | pre-delay 15 ms, málo reverbu | Overdrive, krátký delay 1/8, úzký, suchý |
+| **Rock** | středy 1 kHz +1,5 a 2,5 kHz +2, výšky 8 kHz +1,5 | nejsilnější, GR do ~9 dB | 110 Hz | pre-delay 20 ms | Overdrive (víc), delay 1/8 D |
+| **Acoustic** | tělo 200 Hz +1, vzduch 10 kHz +1,5 | nejjemnější, GR do ~4 dB | 60 Hz | pre-delay 20 ms, přirozený prostor | Tube (málo), delay 1/4 |
 
-Korekční EQ je stejný pro všechny styly (narovnání hlasu); styl určuje barvu v Tone EQ, když není vybraný preset.
+GR se ještě upraví podle dynamiky vašeho zpěvu (víc dynamiky = trochu víc). Low cut nikdy nejde do
+nejnižších tónů vašeho hlasu. Korekční EQ je pro všechny styly stejný (narovnání hlasu); styl určuje barvu
+v Tone EQ, když není vybraný preset. Hodnoty vychází z postupů profesionálních mixážních inženýrů
+(Sound On Sound, iZotope, Universal Audio a další): pop vokál ~4 : 1 s 3–6 dB GR, high-pass kolem 100 Hz,
+„boost výšek a jejich hlídání“ (dynamicky), plate s pre-delay 20–30 ms; rap suchý a dopředu; R&B jemný a teplý.
 
 ### Auto amount
 
