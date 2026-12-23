@@ -759,7 +759,7 @@ int main (int argc, char** argv)
                     tile->mouseUp (tev (down.translated (-2400, 0)));
                     MessageManager::getInstance()->runDispatchLoopUntil (100);
                     CHECK (p.getOrder().front() == nv::Reverb, "dragging a tile moves the effect in the chain");
-                    p.moveItem (0, (int) p.getOrder().size() - 1);
+                    p.moveItem (0, (int) p.getOrder().size() - 2);   // back before Stereo
                     MessageManager::getInstance()->runDispatchLoopUntil (50);
                 }
             }
