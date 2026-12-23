@@ -48,7 +48,7 @@ it installs everything where it belongs (and clears the macOS quarantine flag).*
   (dvojklik), mazat, měnit typ (Bell, shelfy, Low/High cut) a přepnout na **Dynamic** s nastavitelným
   Range (o kolik dB nahoru/dolů) a Threshold; graf ukazuje, o kolik se pásmo právě hýbe.
 - **Tone EQ** těsně před Delayem – barva podle presetu (Warm boostne tělo a 1 kHz, Airy vzduch nad 10 kHz, …).
-- **Compressor s Levelerem a Ceilingem** – vokál nepřeskakuje hlasitost a nepřejde přes svoje maximum.
+- **Compressor jen se třemi ovladači** – Amount, Speed a GR (strop ztlumení); vyrovnání frází a strop špiček běží automaticky.
 - **Mix fit M / S** – mute a solo u každého pásma beatu: slyšíte, jak beat uhýbá.
 - **Živé spektrum v EQ** – před a po EQ, oranžově co EQ ubral, modře co přidal; body v grafu jdou tahat,
   **Alt/Option + tažení mění Q**, gain pásem až ±36 dB.

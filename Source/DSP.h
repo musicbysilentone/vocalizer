@@ -309,7 +309,7 @@ struct Settings
     float inGain = 0, gate = -80, gateRel = 80;
     EqSettings eq, tone;                       // corrective EQ, Tone EQ (preset)
     float dsAmount = 0.4f, dsFreq = 6500;
-    float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0, cpLevel = 0.4f, cpCeiling = -3;
+    float cpAmount = 0.5f, cpSpeed = 0.5f, cpMakeup = 0, cpLevel = 0.4f, cpCeiling = -3, cpMaxGr = 12;
     float stDrive = 0.2f, stMix = 0.5f, stTone = 0, stType = 0;
     float dlMix = 0.1f, dlTime = 1, dlFb = 0.25f, dlDuck = 6, dlTone = 4000;
     float rvMix = 0.12f, rvSize = 0.5f, rvPredelay = 25, rvDamp = 0.5f;
@@ -895,7 +895,7 @@ private:
             const float atk = juce::jmap (s.cpSpeed, 25.0f, 2.0f);
             const float rel = juce::jmap (s.cpSpeed, 300.0f, 50.0f);
             envComp.setTimes (sr, atk, rel);
-            const float makeup = dbToGain (s.cpMakeup + autoMakeup (thr, ratio));
+            const float makeup = dbToGain (s.cpMakeup + std::min (autoMakeup (thr, ratio), s.cpMaxGr * 0.6f));
             float maxGr = 0;
             for (int i = 0; i < n; ++i)
             {
@@ -904,6 +904,9 @@ private:
                 float grDb = 0;
                 if (over > knee * 0.5f)       grDb = over * (1.0f - 1.0f / ratio);
                 else if (over > -knee * 0.5f) { const float t = over + knee * 0.5f; grDb = (1.0f - 1.0f / ratio) * t * t / (2 * knee); }
+                // GR: the most the compressor may turn down (soft above 70 % of the limit)
+                const float lim = s.cpMaxGr, k0 = lim * 0.7f;
+                if (grDb > k0) grDb = k0 + (lim - k0) * (1.0f - std::exp (-(grDb - k0) / (lim - k0)));
                 maxGr = std::max (maxGr, grDb);
                 const float g = dbToGain (-grDb) * makeup;
                 L[i] *= g; R[i] *= g;

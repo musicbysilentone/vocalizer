@@ -139,7 +139,7 @@ Každá detekce má jasný cíl:
 | **Gate** | ve vokálu **není šum z pozadí** | Noise floor v pauzách a nejtišší zpívané úseky → práh mezi nimi: aspoň 3 dB nad šumem, ideálně 8 dB nad šumem a 10 dB pod nejtišším zpěvem |
 | **EQ** (korekční) | spektrum **co nejvíc flat** | Dlouhodobé spektrum zpěvu (1/12 okt.) vůči profesionální vokální křivce → až 7 pásem + Low cut; kde rezonance „skáče“ jen někdy, pásmo je **dynamické** |
 | **De-esser** | najít **sykavky** a změkčit je | Nejostřejších 15 % zpěvu v 4,5–10 kHz → Frequency a Amount |
-| **Compressor** | vokál **nepřeskakuje hlasitost** a drží svoje maximum | Dynamic range → Amount; **Leveler** dorovná fráze, **Ceiling** drží strop |
+| **Compressor** | vokál **nepřeskakuje hlasitost** a drží svoje maximum | Dynamic range → Amount a GR; vyrovnání frází a strop špiček běží automaticky |
 | **Reverb** | přidat **prostor** | Styl a preset → velikost, pre-delay a Mix |
 | **Tone EQ** | barva podle presetu | Křivka presetu (Warm, Airy, …), kap. 8 |
 
@@ -265,19 +265,17 @@ Pohyb má poměr 2 : 1 nad prahem, náběh 8 ms a návrat 120 ms, a nikdy nepře
 
 ### Compressor
 
-Cíl: vokál **nepřeskakuje hlasitost** a **drží si svoje maximum**. Kompresor má tři části za sebou:
-**Leveler** (pomalu dorovná hlasitost frází) → kompresor (stereo propojený, měkké koleno 6 dB,
-automatické dorovnání hlasitosti) → **Ceiling** (strop, přes který vokál nikdy nepřejde).
+Cíl: vokál **nepřeskakuje hlasitost** a **drží si svoje maximum**. Ovládáte jen tři věci:
 
 | Parametr | Rozsah | Výchozí | | Popis |
 |---|---|---|---|---|
 | Amount | 0–100 % | 50 % | S, D | Práh −10 až −32 dB a poměr 1,5:1 až 6:1 dohromady. |
 | Speed | 0–100 % | 50 % | S | Pomalý (25 / 300 ms) až rychlý (2 / 50 ms). |
-| **Leveler** | 0–100 % | 40 % | S | Pomalu (0,5 s dolů / 1,5 s nahoru) vede hlasitost k průměru vašeho zpěvu, max. ±9 dB. Tiché fráze přidá, hlasité stáhne. Hýbe se jen při zpěvu, v pauzách drží – nevytahuje šum. Analýza ho nastaví podle dynamiky. |
-| **Ceiling** | −18 až 0 dB | −3 dB | A | Maximum vokálu: limiter s okamžitým náběhem (návrat 80 ms). Je na konci celého řetězce, takže ho nepřekročí ani saturace nebo reverb. |
-| Makeup | −6 až +12 dB | 0 dB | A | Hlasitost navíc k automatickému dorovnání. |
+| **GR** | 1–24 dB | podle analýzy | S | Nejvíc, o kolik smí kompresor vokál ztlumit. Nad 70 % limitu se ztlumení měkce zastaví. |
 
-Ukazatel GR sčítá útlum kompresoru a Ceilingu.
+Zbytek běží **automaticky na pozadí** a nastaví ho analýza: dorovnání hlasitosti (makeup),
+pomalé vyrovnávání hlasitosti frází (Leveler, max. ±9 dB, jen při zpěvu) a strop špiček na konci
+řetězce (Ceiling −3 dB). Ukazatel GR na detailu sčítá útlum kompresoru a stropu.
 
 ### Saturation
 
@@ -398,6 +396,22 @@ Plugin na vokálu nemůže sám měnit jinou stopu, proto se Mix fit zapojuje ta
    nic dalšího nezpracovává, jen uhýbá vokálu. Název Linku se převezme z názvu stopy (dá se přepsat).
 3. Ve VOCALIZERU na vokálu otevřete modul **Mix fit** a v poli **Source** vyberte tuto stopu.
 4. Pusťte přehrávání. Plugin si Mix fit **sám naladí** (viz níže).
+
+#### Zapojení v Cakewalku (Cakewalk / Sonar od BandLabu)
+
+1. **Najít plugin:** *Edit → Preferences → File → VST Settings*. V cestách musí být
+   `C:\Program Files\Common Files\VST3` (instalátor ho dává tam). Klikněte **Scan**.
+2. **Vokál:** u stopy s vokálem v *FX Racku* (v Inspectoru nebo v hlavičce stopy) pravým tlačítkem
+   → *Insert Audio FX → VST3 → silenTone → VOCALIZER*.
+3. **Beat – jedna stopa:** stejně vložte VOCALIZER do FX Racku stopy s beatem.
+   **Beat z více stop:** v okně *Bus* (pravým → *Insert Stereo Bus*) vytvořte bus „Beat“, u každé stopy
+   beatu přepněte **Output** na tento bus a VOCALIZER vložte do FX Racku busu. Bus pošlete na Master.
+4. V okně VOCALIZERU na beatu klikněte na **Použít jako Link (stopa s beatem)**. Když se nepřevezme
+   název stopy, přepište ho (např. „Beat“).
+5. Ve VOCALIZERU na vokálu: modul **Mix fit** → **Source** → vyberte „Beat“. Pusťte přehrávání.
+
+Cakewalk spouští všechny pluginy v jednom procesu, takže se obě kopie VOCALIZERU vždy najdou.
+Když zmrazíte (Freeze) vokál nebo beat, plugin na zmrazené stopě neběží a Link se odpojí – zmrazte až nakonec.
 
 ### Graf pásem
 
@@ -525,7 +539,7 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 - Reverb duní? Zvedněte **Low cut** reverbu na 300–500 Hz.
 - Chcete slyšet, co Mix fit dělá s beatem? Dejte **S** na jedno pásmo a přepínejte vypínač Mix fit.
 - Barvu měňte v **Tone EQ**, ne v korekčním EQ – ten drží hlas flat, i když přejdete na jiný preset.
-- Vokál skáče hlasitostí mezi slokou a refrénem? Zvedněte **Leveler**.
+- Vokál skáče hlasitostí? Zvedněte **Amount**; když kompresor ubírá moc, stáhněte **GR**.
 
 ## 11. Řešení problémů
 
@@ -543,7 +557,7 @@ Změna stylu, Auto amount nebo Character **přepočítá jen moduly, které jste
 | Mix fit nic nedělá | Zkontrolujte vypínač na dlaždici Mix fit, Limit > 0, zapnutá pásma, a že hraje beat i vokál. Stav ukazuje zelený nápis nad grafem. |
 | Usekává začátky/konce slov | Snižte **Gate** nebo prodlužte **Gate release**. |
 | Vokál je přimáčknutý | Snižte **Amount** kompresoru nebo **Auto amount**. |
-| Vokál je potichu / neprojde přes strop | **Ceiling** je moc nízko – posuňte ho k −1 až −3 dB. |
+| Kompresor ubírá moc | Snižte **GR** (strop ztlumení) nebo **Amount**. |
 | EQ zní moc „zplacatěle“ | Snižte **Mix** korekčního EQ nebo **Auto amount**; Tone EQ zůstane. |
 | Beat je v Linku potichu / jen kus beatu | Nejsou zapnuté **M** nebo **S** u pásma Mix fit? Vypněte je. |
 

@@ -20,6 +20,7 @@ const std::vector<ParamDef>& paramDefs()
 
         { "cp_amount",    "Amount",        "Amount",                 0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  true  },
         { "cp_speed",     "Speed",         "Speed",             0.f,   1.f,   0.5f,   0.f,    U::Percent, Comp,   true,  false },
+        { "cp_maxgr",     "GR",            "GR",                   1.f,  24.f,  12.f,    0.f,    U::Reduction,      Comp,   true,  false },
         { "cp_makeup",    "Makeup",        "Makeup",           -6.f,  12.f,   0.f,    0.f,    U::dB,      Comp,   false, false },
         { "cp_level",     "Leveler",       "Leveler",              0.f,   1.f,   0.4f,   0.f,    U::Percent, Comp,   true,  false },
         { "cp_ceiling",   "Ceiling",       "Ceiling",            -18.f,   0.f,  -3.f,    0.f,    U::dB,      Comp,   false, false },
@@ -137,8 +138,9 @@ const std::vector<ParamDef>& allParamDefs()
 std::vector<const ParamDef*> paramsOf (int module)
 {
     std::vector<const ParamDef*> out;
+    // Makeup, Leveler and Ceiling work automatically (set by the analysis) - not shown as knobs
     for (auto& d : allParamDefs())
-        if (d.module == module)
+        if (d.module == module && juce::String (d.id) != "cp_makeup" && juce::String (d.id) != "cp_level" && juce::String (d.id) != "cp_ceiling")
             out.push_back (&d);
     return out;
 }
@@ -401,7 +403,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Raise it if S sounds hurt your ears. Too much and the singer starts to lisp." },
         { "Compressor", "Keeps loud and quiet even.",
           "Evens out loud and quiet parts so every word is heard and the vocal stays upfront.",
-          "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter. Leveler rides the volume slowly so no line jumps out, Ceiling is the vocal's maximum: peaks never go above it." },
+          "More Amount gives a steadier, more radio-like vocal. Sounds squashed or lifeless? Back off. Speed: slow keeps punch, fast is tighter. GR is the most it may turn the vocal down. Level riding and a peak ceiling run automatically in the background." },
         { "Saturation", "Adds warmth and grit.",
           "Adds harmonics like analog gear. Tube is warm and smooth, Overdrive is gritty and aggressive.",
           "A little goes a long way. Tube for warmth and density, Overdrive for rap, rock and edgy vocals." },
@@ -433,7 +435,7 @@ const ModuleText& moduleText (int module, Lang lang)
           "Řežou vás sykavky do uší? Přidejte Amount. Když je toho moc, zpěvák začne šišlat." },
         { "Compressor", "Vyrovná tiché a hlasité.",
           "Srovná hlasité a tiché pasáže, aby bylo slyšet každé slovo a vokál zůstal vepředu.",
-          "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží. Leveler pomalu vyrovnává hlasitost, aby žádný verš nevyskakoval, Ceiling je maximum vokálu: špičky nikdy nepřeskočí." },
+          "Víc Amount = stabilnější, rádiový zvuk. Zní to přimáčknutě nebo bez života? Uberte. Speed: pomalý nechá úder, rychlý víc drží. GR je nejvíc, o kolik smí vokál ztlumit. Vyrovnání hlasitosti frází a strop špiček běží automaticky na pozadí." },
         { "Saturation", "Přidá teplo a šťávu.",
           "Přidá harmonické jako analogová technika. Tube je teplý a hladký, Overdrive špinavý a agresivní.",
           "Stačí málo. Tube pro teplo a hutnost, Overdrive pro rap, rock a ostřejší vokály." },

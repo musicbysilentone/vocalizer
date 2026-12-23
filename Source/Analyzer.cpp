@@ -198,7 +198,7 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
 
     // ---- corrective EQ: make the spectrum flat ----
     // "Flat" for a voice = the long-term spectrum of a well-balanced, professionally mixed vocal.
-    // Target = half that reference curve, half the voice's own 1-octave trend (so the voice keeps
+    // Target = 70 % that reference curve, 30 % the voice's own 1-octave trend (so the voice keeps
     // its character); the deviations from it are straightened with up to 7 bands (+ the low cut).
     {
         static const float refHz[] = { 100, 150, 200, 300, 500, 800, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 16000 };
@@ -236,7 +236,7 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
         {
             double w = 0; int c = 0;
             for (int j = std::max (0, i - 6); j <= std::min (G - 1, i + 6); ++j) { w += meas[(size_t) j]; ++c; }
-            target[(size_t) i] = (float) (0.5 * (ref (gf[(size_t) i]) + off) + 0.5 * (w / c));
+            target[(size_t) i] = (float) (0.7 * (ref (gf[(size_t) i]) + off) + 0.3 * (w / c));
             if (gf[(size_t) i] >= bottom && gf[(size_t) i] <= top) res[(size_t) i] = meas[(size_t) i] - target[(size_t) i];
         }
         r.spectrumDev = res;
@@ -276,7 +276,7 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
             if (gf[(size_t) hi] >= top * 0.94 && b.freq > 6000) { b.type = EqHighShelf; b.freq = (float) gf[(size_t) lo]; b.q = 0.7071f; }
             else if (gf[(size_t) lo] <= bottom * 1.06 && b.freq < 250) { b.type = EqLowShelf; b.freq = (float) gf[(size_t) hi]; b.q = 0.7071f; }
             const bool sib = b.freq > 4500 && b.freq < 10000;               // the de-esser handles S sounds
-            b.gain = juce::jlimit (sib ? -4.0f : -10.0f, 4.0f, -v);
+            b.gain = juce::jlimit (sib ? -6.0f : -15.0f, 6.0f, -v);
             if (b.gain > 0) b.q = std::min (b.q, 2.0f);                     // boosts only wide and gentle
             applyBand (b);
             r.eqBand[r.eqCount++] = b;
@@ -322,7 +322,7 @@ AnalysisResult analyseVocal (const float* x, int n, double sr)
             b.dyn = true;
             b.thr = percentile (loud, 0.6f);
             b.range = -juce::jlimit (2.0f, 9.0f, 0.6f * spread);
-            b.gain *= 0.35f;                     // a little always, the rest only when it jumps out
+            b.gain *= 0.5f;                      // a little always, the rest only when it jumps out
         }
         std::sort (r.eqBand + 1, r.eqBand + r.eqCount, [] (auto& a, auto& b2) { return a.freq < b2.freq; });
     }

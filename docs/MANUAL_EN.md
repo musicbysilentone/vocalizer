@@ -136,7 +136,7 @@ Every detection has a clear goal:
 | **Gate** | **no background noise** in the vocal | Noise floor in the pauses and the quietest singing → threshold between them: at least 3 dB above the noise, ideally 8 dB above the noise and 10 dB below the quietest singing |
 | **EQ** (corrective) | a spectrum **as flat as possible** | Long-term spectrum of the singing (1/12 oct) vs a professional vocal curve → up to 7 bands + Low cut; where a resonance only jumps out sometimes, the band is **dynamic** |
 | **De-esser** | find **sibilance** and soften it | The sharpest 15 % of the singing at 4.5–10 kHz → Frequency and Amount |
-| **Compressor** | the vocal **doesn't jump in level** and holds its maximum | Dynamic range → Amount; **Leveler** evens out phrases, **Ceiling** holds the maximum |
+| **Compressor** | the vocal **doesn't jump in level** and holds its maximum | Dynamic range → Amount and GR; phrase levelling and the peak ceiling run automatically |
 | **Reverb** | add **space** | Style and preset → size, pre-delay and Mix |
 | **Tone EQ** | colour from the preset | The preset's curve (Warm, Airy, …), section 8 |
 
@@ -282,19 +282,17 @@ The spectrum updates live (~30 times per second), has its own scale (−100 to �
 
 ### Compressor
 
-Goal: the vocal **doesn't jump in level** and **holds its maximum**. The compressor has three parts in a
-row: **Leveler** (slowly evens out the level of phrases) → compressor (stereo-linked, 6 dB soft knee,
-automatic makeup gain) → **Ceiling** (a maximum the vocal never goes above).
+Goal: the vocal **doesn't jump in level** and **holds its maximum**. You control just three things:
 
 | Parameter | Range | Default | | Description |
 |---|---|---|---|---|
 | Amount | 0–100 % | 50 % | S, T | Threshold −10 to −32 dB and ratio 1.5:1 to 6:1 in one control. |
 | Speed | 0–100 % | 50 % | S | Slow (25 / 300 ms) to fast (2 / 50 ms). |
-| **Leveler** | 0–100 % | 40 % | S | Slowly (0.5 s down / 1.5 s up) rides the level towards the average of your singing, max. ±9 dB. Quiet phrases come up, loud ones go down. Moves only while you sing and holds in pauses – it never pulls noise up. Set by the analysis from the dynamics. |
-| **Ceiling** | −18 to 0 dB | −3 dB | A | The vocal's maximum: a limiter with instant attack (80 ms release). It sits at the very end of the chain, so not even saturation or reverb can go above it. |
-| Makeup | −6 to +12 dB | 0 dB | A | Extra level on top of the automatic makeup. |
+| **GR** | 1–24 dB | from the analysis | S | The most the compressor may turn the vocal down. Above 70 % of the limit the reduction stops softly. |
 
-The GR meter adds up the compressor's and the Ceiling's reduction.
+The rest runs **automatically in the background**, set by the analysis: makeup gain, slow level
+riding of phrases (Leveler, max. ±9 dB, only while singing) and a peak ceiling at the end of the chain
+(Ceiling −3 dB). The GR meter in the detail adds up the compressor's and the ceiling's reduction.
 
 ### Saturation
 
@@ -415,6 +413,22 @@ A plugin on the vocal cannot change another track by itself, so Mix fit is set u
    else but make room for the vocal. The Link takes the track's name (you can rename it).
 3. In the vocal's VOCALIZER open **Mix fit** and pick that track under **Source**.
 4. Press play. The plugin **tunes Mix fit by itself** (see below).
+
+#### Setting it up in Cakewalk (Cakewalk / Sonar by BandLab)
+
+1. **Find the plugin:** *Edit → Preferences → File → VST Settings*. The paths must include
+   `C:\Program Files\Common Files\VST3` (the installer puts it there). Click **Scan**.
+2. **Vocal:** in the vocal track's *FX Rack* (in the Inspector or the track header) right-click
+   → *Insert Audio FX → VST3 → silenTone → VOCALIZER*.
+3. **Beat on one track:** insert VOCALIZER into the beat track's FX Rack the same way.
+   **Beat on several tracks:** in the *Bus* pane (right-click → *Insert Stereo Bus*) create a bus "Beat",
+   set the **Output** of every beat track to it and insert VOCALIZER into the bus's FX Rack. Send the bus to the Master.
+4. In the beat's VOCALIZER window click **Use as Link (beat track)**. If the track name doesn't come
+   through, type one (e.g. "Beat").
+5. In the vocal's VOCALIZER: **Mix fit** module → **Source** → pick "Beat". Press play.
+
+Cakewalk runs all plugins in one process, so the two VOCALIZERs always find each other. If you
+freeze the vocal or the beat, the plugin on the frozen track stops running and the Link disconnects – freeze last.
 
 ### The band graph
 
@@ -545,7 +559,7 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 - Muddy reverb? Raise the reverb's **Low cut** to 300–500 Hz.
 - Want to hear what Mix fit does to the beat? Press **S** on one band and toggle the Mix fit switch.
 - Change the colour in **Tone EQ**, not in the corrective EQ – that one keeps the voice flat, even when you switch presets.
-- Vocal jumps in level between verse and chorus? Raise the **Leveler**.
+- Vocal jumps in level? Raise **Amount**; if the compressor turns down too much, lower **GR**.
 
 ## 11. Troubleshooting
 
@@ -563,7 +577,7 @@ Changing Style, Auto amount or Character **only recalculates modules you have no
 | Mix fit does nothing | Check the Mix fit switch on its tile, Limit > 0, bands switched on, and that both the beat and the vocal play. The green line above the graph shows the status. |
 | Word starts/ends get cut | Lower **Gate** or raise **Gate release**. |
 | Vocal sounds squashed | Lower the compressor **Amount** or **Auto amount**. |
-| Vocal is quiet / held down | **Ceiling** is too low – move it towards −1 to −3 dB. |
+| Compressor turns down too much | Lower **GR** (the reduction limit) or **Amount**. |
 | EQ sounds too "flattened" | Lower the corrective EQ's **Mix** or **Auto amount**; Tone EQ stays. |
 | Beat on the Link is quiet / only part of it plays | Are **M** or **S** on in a Mix fit band? Switch them off. |
 

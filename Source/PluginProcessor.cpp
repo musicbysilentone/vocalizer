@@ -11,7 +11,7 @@ const Binding bindings[] = {
     { "rv_lowcut_q", &dsp::Settings::rvLowcutQ }, { "rv_mid_q", &dsp::Settings::rvMidQ }, { "rv_highcut_q", &dsp::Settings::rvHighcutQ },
     { "ds_amount", &dsp::Settings::dsAmount }, { "ds_freq", &dsp::Settings::dsFreq },
     { "cp_amount", &dsp::Settings::cpAmount }, { "cp_speed", &dsp::Settings::cpSpeed },   { "cp_makeup", &dsp::Settings::cpMakeup },
-    { "cp_level", &dsp::Settings::cpLevel },   { "cp_ceiling", &dsp::Settings::cpCeiling },
+    { "cp_level", &dsp::Settings::cpLevel },   { "cp_maxgr", &dsp::Settings::cpMaxGr },   { "cp_ceiling", &dsp::Settings::cpCeiling },
     { "st_drive", &dsp::Settings::stDrive },   { "st_mix", &dsp::Settings::stMix },        { "st_tone", &dsp::Settings::stTone },    { "st_type", &dsp::Settings::stType },
     { "dl_mix", &dsp::Settings::dlMix },       { "dl_time", &dsp::Settings::dlTime },      { "dl_fb", &dsp::Settings::dlFb },
     { "dl_duck", &dsp::Settings::dlDuck },     { "dl_tone", &dsp::Settings::dlTone },
@@ -464,7 +464,9 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         { "ds_amount", lerp (0.3f, r.dsAmount + st.deess) }, { "ds_freq", r.dsFreq },
         { "cp_amount", lerp (0.3f, compAmt) }, { "cp_speed", st.speed }, { "cp_makeup", 0.0f },
         { "cp_level", lerp (0.3f, r.valid ? r.cpLevel : 0.4f) }, { "cp_ceiling", -3.0f },
-        { "st_type", st.satType }, { "st_drive", st.drive * fx + c.drive }, { "st_mix", st.satMix }, { "st_tone", c.tone },
+        { "cp_maxgr", juce::jlimit (4.0f, 15.0f, 4.0f + compAmt * 12.0f) },
+        { "st_type", st.satType }, { "st_drive", juce::jlimit (0.0f, 0.85f, 1.5f * st.drive * fx + c.drive) },
+        { "st_mix", juce::jmin (1.0f, st.satMix * 1.25f) }, { "st_tone", c.tone },
         { "dl_mix", st.dlMix * fx + c.dl }, { "dl_time", st.dlTime }, { "dl_fb", st.dlFb }, { "dl_duck", 6.0f }, { "dl_tone", 4000.0f },
         { "rv_mix", st.rvMix * fx + c.rv }, { "rv_size", st.rvSize }, { "rv_predelay", 25.0f }, { "rv_damp", 0.5f },
         { "rv_lowcut", st.rvLow }, { "rv_highcut", st.rvHigh }, { "rv_mid", 0.0f }, { "rv_mid_freq", 1000.0f },
@@ -486,8 +488,8 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         auto add = [&v] (const char* k, float d) { v[k] += d; };
         add ("cp_amount", ps.comp); add ("ds_amount", ps.deess);
         v["st_type"] = pick (ps.satType, v["st_type"]);
-        if (ps.drive != K) v["st_drive"] = ps.drive + c.drive;
-        v["st_mix"] = pick (ps.satMix, v["st_mix"]);
+        if (ps.drive != K) v["st_drive"] = juce::jlimit (0.0f, 0.85f, 1.5f * ps.drive + c.drive);
+        v["st_mix"] = ps.satMix != K ? juce::jmin (1.0f, ps.satMix * 1.25f) : v["st_mix"];
         if (ps.tone != K) v["st_tone"] = ps.tone + c.tone;
         v["dl_time"] = pick (ps.dlTime, v["dl_time"]);
         if (ps.dlMix != K) v["dl_mix"] = ps.dlMix + c.dl;
@@ -555,6 +557,7 @@ void VocalizerProcessor::applyAuto (bool overwriteEdited)
         };
         const int pi = juce::jlimit (0, numPresets - 1, juce::roundToInt (getParam (id::preset)));
         std::vector<T> t = pi > 0 ? presetTone[pi] : styleTone[juce::jlimit (0, numStyles - 1, juce::roundToInt (getParam (id::style)))];
+        for (auto& b : t) if (b.type != EqLowCut && b.type != EqHighCut) b.gain *= 1.4f;   // bolder colour
         // Character: a bit more presence / air on top
         bool hasShelf = false;
         for (auto& b : t)

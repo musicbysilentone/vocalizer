@@ -110,7 +110,7 @@ jobs:
     # Runs after every successful build of main (or a v* tag). Creates the GitHub Release for the
     # version in CMakeLists.txt if it does not exist yet - so releasing = bump VERSION + push.
     # Also when one platform failed: whatever was built is released, missing assets are added later.
-    if: always() && needs.build.result != 'cancelled' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     steps:

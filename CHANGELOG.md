@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1 – 2026-12-23
+
+- **Výraznější EQ / Bolder EQ:** korekční EQ míří víc k profesionální vokální křivce (70 % místo 50 %),
+  pásma smí ubrat až 15 dB a přidat až 6 dB; Tone EQ presetů je o 40 % výraznější.
+  The corrective EQ follows the pro vocal curve more closely (cuts up to 15 dB, boosts up to 6 dB); preset Tone EQ is 40 % bolder.
+- **Výraznější Saturation / Bolder saturation:** analýza a presety dávají víc Drive a Mix.
+- **Compressor jen se třemi ovladači / Compressor with three controls:** Amount, Speed a nový **GR**
+  (nejvíc, o kolik smí vokál ztlumit). Makeup, Leveler a Ceiling běží automaticky na pozadí.
+  Amount, Speed and a new **GR** limit; makeup, leveler and ceiling now run automatically.
+- **Návod pro Cakewalk / Cakewalk guide:** zapojení Mix fit Linku v příručce. / How to set up the Mix fit Link.
+
 ## 1.7.0 – 2026-12-22
 
 ### Novinky / New
