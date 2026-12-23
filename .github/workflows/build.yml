@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || '[{"os":"macos-14","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
+        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","name":"Windows"}]' || '[{"os":"macos-latest","name":"macOS"},{"os":"windows-latest","name":"Windows"}]') }}
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
 
