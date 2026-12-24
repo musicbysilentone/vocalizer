@@ -141,10 +141,9 @@ jobs:
           NOTES="docs/release-notes/v${VERSION}.md"
           [ -f "$NOTES" ] || NOTES="CHANGELOG.md"
           if gh release view "v$VERSION" > /dev/null 2>&1; then
-            have=$(gh release view "v$VERSION" --json assets -q '.assets[].name')
-            for f in "${files[@]}"; do
-              if ! grep -qxF "$(basename "$f")" <<< "$have"; then gh release upload "v$VERSION" "$f"; echo "added $f"; fi
-            done
+            # files built by this run replace any copy already in the release (e.g. one built by hand)
+            gh release upload "v$VERSION" "${files[@]}" --clobber
+            echo "uploaded: ${files[*]}"
           else
             gh release create "v$VERSION" "${files[@]}" \
               --target "$GITHUB_SHA" \
