@@ -1,5 +1,5 @@
 # GitHub is short of hosted Mac machines: a macOS job that waits ~15 min is cancelled.
-# Every hour this checks the latest release; if its macOS installer is missing and no build is
+# Every hour this checks the latest release; if its macOS installer is missing (or was built by hand) and no build is
 # running, it starts a macOS-only build, which adds the .pkg and zip to that release.
 name: Retry macOS build
 
@@ -22,9 +22,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag=$(gh release view --json tagName -q .tagName)
-          if gh release view "$tag" --json assets -q '.assets[].name' | grep -q 'macOS-Installer.pkg'; then
-            echo "$tag already has the macOS installer"; exit 0
-          fi
+          # done when the macOS installer in the release was built here (CI uploads carry a label)
+          label=$(gh api "repos/$GH_REPO/releases/tags/$tag" -q '.assets[]|select(.name|endswith("macOS-Installer.pkg"))|.label')
+          if [ -n "$label" ]; then echo "$tag already has a macOS installer built by GitHub Actions"; exit 0; fi
           busy=$(gh run list --workflow build.yml --json status -q '[.[]|select(.status!="completed")]|length')
           if [ "$busy" != "0" ]; then echo "a build is already running"; exit 0; fi
           echo "$tag has no macOS installer - starting a macOS build"

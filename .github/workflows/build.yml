@@ -142,10 +142,12 @@ jobs:
           [ -f "$NOTES" ] || NOTES="CHANGELOG.md"
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             # files built by this run replace any copy already in the release (e.g. one built by hand)
-            gh release upload "v$VERSION" "${files[@]}" --clobber
+            # the label (same as the name) marks files built by GitHub Actions
+            for f in "${files[@]}"; do gh release upload "v$VERSION" "$f#$(basename "$f")" --clobber; done
             echo "uploaded: ${files[*]}"
           else
-            gh release create "v$VERSION" "${files[@]}" \
+            labelled=(); for f in "${files[@]}"; do labelled+=("$f#$(basename "$f")"); done
+            gh release create "v$VERSION" "${labelled[@]}" \
               --target "$GITHUB_SHA" \
               --title "VOCALIZER $VERSION" \
               --notes-file "$NOTES"
